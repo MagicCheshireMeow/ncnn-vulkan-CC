@@ -5986,6 +5986,24 @@
     };
     if ($("settingsAppUpdateBtn")) $("settingsAppUpdateBtn").onclick = function () { $("tbAppVersion").click(); };
     $("closeAboutBtn").onclick = function () { aboutDlg.close(); };
+
+
+    Array.prototype.forEach.call(document.querySelectorAll("#aboutDialog .about-link"), function (link) {
+      link.addEventListener("click", function (e) {
+        var href = String(link.getAttribute("href") || "").trim();
+        if (!/^https?:\/\//i.test(href)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        openOutputPath(href, false);
+      });
+      link.addEventListener("auxclick", function (e) {
+        if (e.button !== 1) return;
+        var href = String(link.getAttribute("href") || "").trim();
+        if (!/^https?:\/\//i.test(href)) return;
+        e.preventDefault();
+        openOutputPath(href, false);
+      });
+    });
     aboutDlg.addEventListener("click", function (e) {
       if (e.target === aboutDlg) aboutDlg.close();
     });

@@ -1,6 +1,6 @@
 # ncnn vulkan CC
 
-[![Release](https://img.shields.io/badge/Release-v3.13.0-2563EB)](https://github.com/MagicCheshireMeow/ncnn-vulkan-CC/releases)
+[![Release](https://img.shields.io/badge/Release-v3.13.1-2563EB)](https://github.com/MagicCheshireMeow/ncnn-vulkan-CC/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-10B981)](#下载与运行)
 
 **ncnn vulkan CC** 是面向 [ncnn-vulkan](https://github.com/nihui) 系列推理引擎的 Windows 桌面图形界面，使用 **Tauri 2 + Rust** 构建为单文件绿色程序，前端为纯静态 HTML / CSS / JavaScript。项目只负责 GUI 调度、参数构建、任务队列、下载与资产管理，不包含也不修改引擎本体。
