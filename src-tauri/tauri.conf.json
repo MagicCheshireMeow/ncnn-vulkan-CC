@@ -1,0 +1,36 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ncnn vulkan CC",
+  "version": "3.12.0",
+  "identifier": "com.ncnnvulkan.cc",
+  "build": {
+    "frontendDist": "../frontend"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "ncnn vulkan CC 3.12.0",
+        "width": 1200,
+        "height": 880,
+        "minWidth": 720,
+        "minHeight": 520,
+        "center": true,
+        "resizable": true,
+        "transparent": true,
+        "decorations": false,
+        "noRedirectionBitmap": true,
+        "windowEffects": {
+          "effects": ["mica", "acrylic"]
+        }
+      }
+    ],
+    "security": {
+      "csp": null
+    },
+    "withGlobalTauri": true
+  },
+  "bundle": {
+    "active": false
+  }
+}
