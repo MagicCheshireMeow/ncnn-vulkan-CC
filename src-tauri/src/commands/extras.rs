@@ -15,11 +15,22 @@ fn resolve_output_path(raw: &str) -> PathBuf {
 }
 
 
+fn is_external_http_url(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
 #[tauri::command(rename = "openOutput")]
 pub fn open_output(path: String, reveal: Option<bool>) -> Value {
     let raw = path.trim();
     if raw.is_empty() {
         return json!({"ok": false, "errors": ["输出路径为空"]});
+    }
+    if is_external_http_url(raw) {
+        return match tauri_plugin_opener::open_url(raw, None::<&str>) {
+            Ok(()) => json!({"ok": true}),
+            Err(error) => json!({"ok": false, "errors": [format!("打开链接失败：{}", error)]}),
+        };
     }
     let resolved = resolve_output_path(raw);
     if !Path::new(&resolved).exists() {
@@ -263,6 +274,16 @@ mod tests {
             Some(true),
         );
         assert_eq!(missing["ok"], false);
+    }
+
+    #[test]
+    fn external_http_url_helper_accepts_only_http_schemes() {
+        assert!(is_external_http_url("https://github.com/MagicCheshireMeow/ncnn-vulkan-CC"));
+        assert!(is_external_http_url("HTTP://cnb.cool/MagicCheshireMeow/ncnn-vulkan-CC"));
+        assert!(!is_external_http_url("C:\\output\\file.webm"));
+        assert!(!is_external_http_url("output.webm"));
+        assert!(!is_external_http_url("file:///C:/output.webm"));
+        assert!(!is_external_http_url("mailto:i@codev5.net"));
     }
 
     #[test]

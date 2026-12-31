@@ -1208,14 +1208,14 @@ mod tests {
 
     fn sample_release_json() -> &'static str {
         r#"{
-          "tag_name": "v3.13.0",
-          "name": "ncnn vulkan CC 3.13.0",
+          "tag_name": "v3.14.0",
+          "name": "ncnn vulkan CC 3.14.0",
           "body": "Self-update",
-          "html_url": "https://github.com/MagicCheshireMeow/ncnn-vulkan-CC/releases/tag/v3.13.0",
+          "html_url": "https://github.com/MagicCheshireMeow/ncnn-vulkan-CC/releases/tag/v3.14.0",
           "published_at": "2026-12-31T08:00:00Z",
           "assets": [
-            {"name": "ncnn.vulkan.CC.exe", "size": 7000000, "browser_download_url": "https://github.com/MagicCheshireMeow/ncnn-vulkan-CC/releases/download/v3.13.0/ncnn.vulkan.CC.exe"},
-            {"name": "SHA256SUMS.txt", "size": 120, "browser_download_url": "https://github.com/MagicCheshireMeow/ncnn-vulkan-CC/releases/download/v3.13.0/SHA256SUMS.txt"}
+            {"name": "ncnn.vulkan.CC.exe", "size": 7000000, "browser_download_url": "https://github.com/MagicCheshireMeow/ncnn-vulkan-CC/releases/download/v3.14.0/ncnn.vulkan.CC.exe"},
+            {"name": "SHA256SUMS.txt", "size": 120, "browser_download_url": "https://github.com/MagicCheshireMeow/ncnn-vulkan-CC/releases/download/v3.14.0/SHA256SUMS.txt"}
           ]
         }"#
     }
@@ -1233,7 +1233,7 @@ mod tests {
     #[test]
     fn parses_release_json_and_selects_fixed_asset_with_dot_normalization() {
         let release = parse_release_json(sample_release_json()).unwrap();
-        assert_eq!(release.tag_name, "v3.13.0");
+        assert_eq!(release.tag_name, "v3.14.0");
         let exe = select_exe_asset(&release.assets).unwrap();
         assert_eq!(exe.name, "ncnn.vulkan.CC.exe");
         assert_eq!(exe.size, 7000000);
@@ -1241,7 +1241,7 @@ mod tests {
         assert_eq!(sums.name, "SHA256SUMS.txt");
         let checked = checked_from_release(release, UpdateSource::GitHub).unwrap();
         assert!(checked.snapshot.has_update);
-        assert_eq!(checked.snapshot.latest_version, "3.13.0");
+        assert_eq!(checked.snapshot.latest_version, "3.14.0");
         assert_eq!(checked.snapshot.source, "github");
     }
 
@@ -1278,14 +1278,14 @@ mod tests {
         assert_eq!(
             checked.plan.exe_urls,
             vec![
-                "https://github.com/MagicCheshireMeow/ncnn-vulkan-CC/releases/download/v3.13.0/ncnn.vulkan.CC.exe".to_string(),
-                "https://cnb.cool/MagicCheshireMeow/ncnn-vulkan-CC/-/releases/download/v3.13.0/ncnn%20vulkan%20CC.exe".to_string(),
+                "https://github.com/MagicCheshireMeow/ncnn-vulkan-CC/releases/download/v3.14.0/ncnn.vulkan.CC.exe".to_string(),
+                "https://cnb.cool/MagicCheshireMeow/ncnn-vulkan-CC/-/releases/download/v3.14.0/ncnn%20vulkan%20CC.exe".to_string(),
             ]
         );
         assert_eq!(checked.plan.sums_urls.len(), 2);
         assert_eq!(
             checked.plan.sums_urls[1],
-            "https://cnb.cool/MagicCheshireMeow/ncnn-vulkan-CC/-/releases/download/v3.13.0/SHA256SUMS.txt"
+            "https://cnb.cool/MagicCheshireMeow/ncnn-vulkan-CC/-/releases/download/v3.14.0/SHA256SUMS.txt"
         );
     }
 

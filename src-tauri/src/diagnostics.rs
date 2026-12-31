@@ -88,6 +88,6 @@ mod tests {
     fn log_is_best_effort() {
 
         log("unit-test: best effort log");
-        assert_eq!(VERSION, "3.12.0");
+        assert_eq!(VERSION, "3.13.0");
     }
 }

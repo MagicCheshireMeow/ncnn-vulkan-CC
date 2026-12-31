@@ -1,6 +1,6 @@
 # ncnn vulkan CC
 
-[![Release](https://img.shields.io/badge/Release-v3.12.0-2563EB)](https://github.com/MagicCheshireMeow/ncnn-vulkan-CC/releases)
+[![Release](https://img.shields.io/badge/Release-v3.13.0-2563EB)](https://github.com/MagicCheshireMeow/ncnn-vulkan-CC/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-10B981)](#下载与运行)
 
 **ncnn vulkan CC** 是面向 [ncnn-vulkan](https://github.com/nihui) 系列推理引擎的 Windows 桌面图形界面，使用 **Tauri 2 + Rust** 构建为单文件绿色程序，前端为纯静态 HTML / CSS / JavaScript。项目只负责 GUI 调度、参数构建、任务队列、下载与资产管理，不包含也不修改引擎本体。
@@ -23,7 +23,8 @@
 - **资产中心**：作品、参考素材、提示词、模型与配方四个分区；支持参考素材多选导入、分类、备注、搜索筛选、批量移除与缩略图，并可在创作台直接调用素材库。
 - **技能库与 LoRA**：`skills/<id>/` 下的 `SKILL.md + skill.json` 技能配方（内置 5 个 H3 示例技能），支持新建 / 导入 ZIP、文件夹、单文件 / 链接安装 / 导出；递归扫描模型目录中的 `.safetensors` LoRA 并传入 `--lora` / `--lora-scale`。
 - **下载与更新**：CLI 程序与模型多源下载、断点续传、SHA-256 校验、并发数控制与磁盘空间预检。
-- **软件自更新**：关于窗口内置检查更新、下载进度、SHA-256 校验与重启替换；默认使用 GitHub Releases，检查或下载失败时自动回退 CNB Releases。
+- **软件自更新**：每次启动自动检查更新，发现新版本弹出「取消 / 自动更新 / 手动下载」对话框，标题栏版本号旁以绿色圆点提醒；关于窗口内置检查更新、下载进度、SHA-256 校验与重启替换；默认使用 GitHub Releases，检查或下载失败时自动回退 CNB Releases。
+- **关于与反馈**：关于窗口展示项目简介与版本号，并提供 GitHub 与 CNB 项目地址作为反馈和建议入口；下方附打赏支持二维码。
 - **界面规范**：极简 / 工作台双壳、系统 / 浅色 / 深色三态主题、语义化颜色 token、无外部资源与前端框架依赖。
 
 ## 下载与运行

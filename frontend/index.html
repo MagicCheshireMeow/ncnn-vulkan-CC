@@ -30,7 +30,10 @@
     <img class="tb-logo" src="assets/app-icon.webp" alt="" width="20" height="20" draggable="false">
     <b id="tbAppName" class="tb-name">ncnn vulkan CC</b>
   </div>
-  <button type="button" id="tbAppVersion" class="tb-version" title="关于" aria-label="关于">3.0.0</button>
+  <span class="tb-version-wrap">
+    <button type="button" id="tbAppVersion" class="tb-version" title="关于" aria-label="关于">3.0.0</button>
+    <span id="tbUpdateDot" class="tb-update-dot" title="发现新版本" aria-label="发现新版本" hidden></span>
+  </span>
   <div class="tb-ctl" role="group" aria-label="窗口控制">
     <button id="winMinBtn" class="tb-btn" type="button" title="最小化" aria-label="最小化">—</button>
     <button id="winMaxBtn" class="tb-btn" type="button" title="最大化" aria-label="最大化" data-maximized="false">□</button>
@@ -43,10 +46,6 @@
 <div id="app" class="app-shell">
   <aside id="sidebar" class="rail" aria-label="主导航">
     <div class="rail-head">
-      <div class="rail-brand">
-        <img src="assets/app-icon.webp" alt="" width="24" height="24" draggable="false">
-        <span class="rail-brand-name">ncnn vulkan CC</span>
-      </div>
       <button id="railCollapseBtn" class="rail-collapse" type="button" aria-expanded="true" title="折叠侧栏" aria-label="折叠侧栏">‹</button>
     </div>
     <div class="rail-scroll">
@@ -900,7 +899,7 @@
                 <div>
                   <b id="aboutName">ncnn vulkan CC</b>
                   <span id="aboutVersion" class="ver">3.0.0</span>
-                  <div class="hint">ncnn-vulkan 系列的 GUI，基于 Tauri 2 + Rust 实现。</div>
+                  <div class="hint">面向 ncnn-vulkan 系列的 Windows 桌面图形界面，基于 Tauri 2 + Rust 构建。</div>
                 </div>
                 <img class="about-logo-sm" src="assets/app-icon.webp" width="64" height="64" alt="ncnn vulkan CC 图标" draggable="false">
               </div>
@@ -1034,9 +1033,9 @@
   <div class="dlg-body about-body">
     <div class="about-main">
       <div class="about-lines">
-        <div class="about-line">ncnn-vulkan CC为ncnn-vulkan系列的GUI，仅为方便使用。该系列原作者为 <a class="about-link" href="https://github.com/nihui" target="_blank" rel="noopener">https://github.com/nihui</a></div>
+        <div class="about-line">ncnn vulkan CC 是面向 ncnn-vulkan 系列的 Windows 桌面图形界面，基于 Tauri 2 + Rust 构建。</div>
         <div class="about-line">版本号：<span id="aboutDialogVersion">3.0.0</span></div>
-        <div class="about-line">反馈和建议请发邮件：<a class="about-link" href="mailto:i@codev5.net" target="_blank" rel="noopener">i@codev5.net</a></div>
+        <div class="about-line">反馈和建议：<a class="about-link" href="https://github.com/MagicCheshireMeow/ncnn-vulkan-CC" target="_blank" rel="noopener">https://github.com/MagicCheshireMeow/ncnn-vulkan-CC</a> / <a class="about-link" href="https://cnb.cool/MagicCheshireMeow/ncnn-vulkan-CC" target="_blank" rel="noopener">https://cnb.cool/MagicCheshireMeow/ncnn-vulkan-CC</a></div>
       </div>
       <img class="about-logo" src="assets/app-icon.webp" width="104" height="104" alt="ncnn vulkan CC 图标" draggable="false">
     </div>
@@ -1063,6 +1062,21 @@
         <div class="pay-support-desc">使用支付宝或微信扫码打赏以支持该项目的持续迭代改进~</div>
       </div>
     </div>
+  </div>
+</dialog>
+
+<dialog id="appUpdateNoticeDialog" class="app-update-dialog" aria-labelledby="appUpdateNoticeTitle" aria-modal="true">
+  <div class="dlg-head"><b id="appUpdateNoticeTitle">发现新版本</b><button id="appUpdateNoticeCloseBtn" class="mini dlg-close" type="button" title="关闭" aria-label="关闭更新提示">×</button></div>
+  <div class="dlg-body">
+    <div class="app-update-notice-version" id="appUpdateNoticeVersions">当前版本 — → 最新版本 —</div>
+    <div class="hint" id="appUpdateNoticeSource"></div>
+    <div class="about-update-progress" id="appUpdateNoticeProgress" hidden><div class="about-update-bar" id="appUpdateNoticeBar"></div></div>
+    <div class="app-update-notice-status" id="appUpdateNoticeStatus" hidden></div>
+  </div>
+  <div class="dlg-foot app-update-notice-foot">
+    <button id="appUpdateNoticeCancelBtn" type="button">取消</button>
+    <button id="appUpdateNoticeManualBtn" type="button">手动下载</button>
+    <button id="appUpdateNoticeAutoBtn" class="primary" type="button">自动更新</button>
   </div>
 </dialog>
 

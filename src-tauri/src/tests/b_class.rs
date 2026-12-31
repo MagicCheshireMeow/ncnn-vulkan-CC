@@ -321,7 +321,7 @@ mod update_u {
     #[test]
     fn update_u_config_path_single_source() {
         assert_eq!(config_path(), app_dir().join(CONFIG_FILE));
-        assert_eq!(VERSION, "3.12.0");
+        assert_eq!(VERSION, "3.13.0");
     }
 
 

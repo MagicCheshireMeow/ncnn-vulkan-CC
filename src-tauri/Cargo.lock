@@ -1658,7 +1658,7 @@ dependencies = [
 
 [[package]]
 name = "h3-app"
-version = "3.12.0"
+version = "3.13.0"
 dependencies = [
  "ash",
  "chrono",

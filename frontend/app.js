@@ -5536,10 +5536,153 @@
   var appUpdateLast = null;
   var appUpdateChecking = false;
   var appUpdateAutoChecked = false;
+  var appUpdateAutoInstall = false;
+  var appUpdateAutoApplying = false;
+  var appUpdateNoticeVersion = "";
+  function appUpdateNoticePhase() { return (appUpdateLast && appUpdateLast.phase) || "idle"; }
+  function appUpdateNoticeActive() {
+    var p = appUpdateNoticePhase();
+    return appUpdateAutoInstall && (p === "downloading" || p === "verifying" || p === "ready" || p === "applying");
+  }
+  function appUpdateUpdateDot(s) {
+    var dot = $("tbUpdateDot"); if (!dot) return;
+    var show = !!(s && s.hasUpdate && s.latestVersion && s.phase !== "up_to_date" && s.phase !== "idle");
+    dot.hidden = !show;
+    if (show) dot.title = "发现新版本 " + s.latestVersion;
+  }
+  function appUpdateNoticeResetButtons(disabled) {
+    ["appUpdateNoticeCancelBtn", "appUpdateNoticeManualBtn", "appUpdateNoticeAutoBtn", "appUpdateNoticeCloseBtn"].forEach(function (id) {
+      var el = $(id); if (el) el.disabled = !!disabled;
+    });
+  }
+  function showAppUpdateNotice(s) {
+    var dlg = $("appUpdateNoticeDialog"); if (!dlg || !s || !s.hasUpdate) return;
+    if (appUpdateNoticeVersion === (s.latestVersion || "")) return;
+    if (dlg.open) return;
+    appUpdateNoticeVersion = s.latestVersion || "";
+    appUpdateAutoInstall = false;
+    appUpdateAutoApplying = false;
+    $("appUpdateNoticeTitle").textContent = "发现新版本 " + (s.latestVersion || "");
+    $("appUpdateNoticeVersions").textContent = "当前版本 " + (s.currentVersion || "") + " → 最新版本 " + (s.latestVersion || "");
+    $("appUpdateNoticeSource").textContent = "更新来源：" + (s.sourceLabel || "GitHub") + " · 默认使用 GitHub Releases，失败时自动回退 CNB Releases";
+    var st = $("appUpdateNoticeStatus"); if (st) { st.hidden = true; st.textContent = ""; }
+    var pr = $("appUpdateNoticeProgress"); if (pr) pr.hidden = true;
+    var bar = $("appUpdateNoticeBar"); if (bar) bar.style.width = "0%";
+    var autoBtn = $("appUpdateNoticeAutoBtn"); if (autoBtn) autoBtn.textContent = "自动更新";
+    appUpdateNoticeResetButtons(false);
+    dlg.showModal();
+  }
+  function appUpdateNoticeApplyAuto() {
+    var b = api(); if (!b || typeof b.appUpdateApply !== "function") return;
+    appUpdateAutoApplying = true;
+    b.appUpdateApply().then(function (r) {
+      if (r && r.state) appUpdateSetSnapshot(r.state);
+      if (!r || !r.ok) {
+        appUpdateAutoApplying = false;
+        appUpdateAutoInstall = false;
+        var st = $("appUpdateNoticeStatus");
+        if (st) { st.hidden = false; st.textContent = "应用更新失败：" + ((r && r.errors) || ["未知错误"]).join("；"); }
+        appUpdateNoticeResetButtons(false);
+        toast(((r && r.errors) || ["应用更新失败"]).join("；"));
+      }
+    }).catch(function () {
+      appUpdateAutoApplying = false;
+      appUpdateAutoInstall = false;
+      var st = $("appUpdateNoticeStatus");
+      if (st) { st.hidden = false; st.textContent = "应用更新失败，请重试或手动下载。"; }
+      appUpdateNoticeResetButtons(false);
+    });
+  }
+  function appUpdateNoticeUpdate(s) {
+    var dlg = $("appUpdateNoticeDialog");
+    if (!dlg || !dlg.open) return;
+    var phase = s.phase || "idle";
+    var st = $("appUpdateNoticeStatus"), pr = $("appUpdateNoticeProgress"), bar = $("appUpdateNoticeBar");
+    var autoBtn = $("appUpdateNoticeAutoBtn");
+    if (appUpdateAutoInstall) {
+      var autoBusy = phase === "downloading" || phase === "verifying" || phase === "ready" || phase === "applying";
+      appUpdateNoticeResetButtons(autoBusy || phase === "checking");
+      if (autoBtn) autoBtn.textContent = phase === "error" ? "重试自动更新" : "自动更新";
+      if (st) st.hidden = false;
+      if (pr) pr.hidden = !(phase === "downloading" || phase === "verifying" || phase === "ready" || phase === "applying");
+      if (bar) bar.style.width = Math.max(0, Math.min(100, Number(s.progress || 0))) + "%";
+      if (phase === "downloading") {
+        var total = Number(s.assetSize || 0), got = Number(s.downloaded || 0), pct = Number(s.progress || 0);
+        if (st) st.textContent = "正在下载更新" + (pct > 0 ? " " + pct + "%" : "") + (total > 0 ? "（" + (got / 1048576).toFixed(2) + " / " + (total / 1048576).toFixed(2) + " MB）" : "…");
+      } else if (phase === "verifying") {
+        if (st) st.textContent = "正在校验更新文件…";
+      } else if (phase === "ready") {
+        if (st) st.textContent = "下载完成，正在准备自动安装…";
+        if (!appUpdateAutoApplying) appUpdateNoticeApplyAuto();
+      } else if (phase === "applying") {
+        if (st) st.textContent = "正在退出并应用更新，程序即将自动重启…";
+      } else if (phase === "error") {
+        appUpdateAutoInstall = false;
+        appUpdateNoticeResetButtons(false);
+        if (st) st.textContent = "更新失败：" + (s.error || s.message || "未知错误");
+      }
+      return;
+    }
+    if (phase === "applying") {
+      appUpdateNoticeResetButtons(true);
+      if (st) { st.hidden = false; st.textContent = "正在退出并应用更新，程序即将自动重启…"; }
+    } else if (phase === "error") {
+      appUpdateNoticeResetButtons(false);
+      if (st) { st.hidden = false; st.textContent = "更新失败：" + (s.error || s.message || "未知错误"); }
+      if (autoBtn) autoBtn.textContent = "自动更新";
+    }
+  }
+  function appUpdateNoticeStartAuto() {
+    var b = api();
+    if (!b || typeof b.appUpdateDownload !== "function") { toast("当前版本不支持自动更新"); return; }
+    appUpdateAutoInstall = true;
+    appUpdateAutoApplying = false;
+    var st = $("appUpdateNoticeStatus"), pr = $("appUpdateNoticeProgress");
+    if (st) { st.hidden = false; st.textContent = "正在准备下载更新…"; }
+    if (pr) pr.hidden = false;
+    appUpdateNoticeResetButtons(true);
+    var autoBtn = $("appUpdateNoticeAutoBtn"); if (autoBtn) autoBtn.textContent = "自动更新中…";
+    b.appUpdateDownload().then(function (r) {
+      if (r && r.state) {
+        appUpdateSetSnapshot(r.state);
+        if (r.state.phase === "downloading" || r.state.phase === "verifying" || r.state.phase === "ready") return;
+      }
+      if (!r || !r.ok) {
+        appUpdateAutoInstall = false;
+        appUpdateNoticeResetButtons(false);
+        if (st) { st.hidden = false; st.textContent = "启动下载失败：" + ((r && r.errors) || ["未知错误"]).join("；"); }
+        if (autoBtn) autoBtn.textContent = "重试自动更新";
+        toast(((r && r.errors) || ["启动下载失败"]).join("；"));
+      }
+    }).catch(function () {
+      appUpdateAutoInstall = false;
+      appUpdateNoticeResetButtons(false);
+      if (st) { st.hidden = false; st.textContent = "启动下载失败，请重试或手动下载。"; }
+      toast("启动下载失败");
+    });
+  }
+  function appUpdateNoticeManual() {
+    var s = appUpdateLast || {};
+    var url = s.htmlUrl || s.githubReleasesUrl || "https://github.com/MagicCheshireMeow/ncnn-vulkan-CC/releases/latest";
+    var dlg = $("appUpdateNoticeDialog"); if (dlg && dlg.open) dlg.close();
+    var b = api();
+    if (b && typeof b.openOutput === "function") {
+      b.openOutput(url, false).then(function (r) {
+        if (!r || !r.ok) {
+          try { window.open(url, "_blank", "noopener"); } catch (e) {}
+          toast(((r && r.errors) || ["打开下载链接失败"]).join("；"));
+        }
+      }).catch(function () { try { window.open(url, "_blank", "noopener"); } catch (e) {} });
+    } else {
+      try { window.open(url, "_blank", "noopener"); } catch (e) {}
+    }
+  }
   function appUpdateSetSnapshot(st) {
     appUpdateLast = st || appUpdateLast || {};
-    if (!$("aboutAppUpdateCard")) return;
     var s = appUpdateLast || {};
+    appUpdateUpdateDot(s);
+    appUpdateNoticeUpdate(s);
+    if (!$("aboutAppUpdateCard")) return;
     var phase = s.phase || "idle";
     var status = $("appUpdateStatus");
     var checkBtn = $("appUpdateCheckBtn");
@@ -5580,22 +5723,31 @@
       return r && r.state;
     }).catch(function () { return null; });
   }
-  function appUpdateRunCheck() {
+  function appUpdateRunCheck(opts) {
+    var silent = !!(opts && opts.silent);
+    var startup = !!(opts && opts.startup);
     var b = api();
-    if (!b || typeof b.appUpdateCheck !== "function") { toast("当前版本不支持在线更新"); return Promise.resolve(); }
+    if (!b || typeof b.appUpdateCheck !== "function") {
+      if (!silent) toast("当前版本不支持在线更新");
+      return Promise.resolve();
+    }
     if (appUpdateChecking) return Promise.resolve();
     appUpdateChecking = true;
     var prev = appUpdateLast || {};
     appUpdateSetSnapshot(Object.assign({}, prev, { phase: "checking" }));
     return b.appUpdateCheck().then(function (r) {
       appUpdateChecking = false;
-      if (r && r.state) appUpdateSetSnapshot(r.state);
-      else appUpdateSetSnapshot(Object.assign({}, prev, { phase: "idle" }));
-      if (!r || !r.ok) toast(((r && r.errors) || ["检查更新失败"]).join("；"));
+      var next = (r && r.state) ? r.state : Object.assign({}, prev, { phase: "idle" });
+      appUpdateSetSnapshot(next);
+      if (!r || !r.ok) {
+        if (!silent) toast(((r && r.errors) || ["检查更新失败"]).join("；"));
+        return;
+      }
+      if (startup && next.hasUpdate && next.phase !== "up_to_date") showAppUpdateNotice(next);
     }).catch(function (e) {
       appUpdateChecking = false;
       appUpdateSetSnapshot(Object.assign({}, prev, { phase: "error", error: String((e && e.message) || e || "检查更新失败") }));
-      toast("检查更新失败");
+      if (!silent) toast("检查更新失败");
     });
   }
   function bindAppUpdateUi() {
@@ -5627,6 +5779,17 @@
         }
       }).catch(function () { applyBtn.disabled = false; toast("应用更新失败"); });
     };
+    var noticeDlg = $("appUpdateNoticeDialog");
+    var noticeAuto = $("appUpdateNoticeAutoBtn"), noticeManual = $("appUpdateNoticeManualBtn");
+    var noticeCancel = $("appUpdateNoticeCancelBtn"), noticeClose = $("appUpdateNoticeCloseBtn");
+    if (noticeAuto) noticeAuto.onclick = function () { appUpdateNoticeStartAuto(); };
+    if (noticeManual) noticeManual.onclick = function () { appUpdateNoticeManual(); };
+    if (noticeCancel) noticeCancel.onclick = function () { if (!appUpdateNoticeActive() && noticeDlg && noticeDlg.open) noticeDlg.close(); };
+    if (noticeClose) noticeClose.onclick = function () { if (!appUpdateNoticeActive() && noticeDlg && noticeDlg.open) noticeDlg.close(); };
+    if (noticeDlg) {
+      noticeDlg.addEventListener("cancel", function (e) { if (appUpdateNoticeActive()) e.preventDefault(); });
+      noticeDlg.addEventListener("click", function (e) { if (e.target === noticeDlg && !appUpdateNoticeActive()) noticeDlg.close(); });
+    }
     return {
       onOpen: function () {
         if (!appUpdateAutoChecked) {
@@ -6107,11 +6270,11 @@
         refreshQueue();
 
         var aboutEl = $("aboutDialog");
-        if (aboutEl && aboutEl.open && appUpdateLast) {
-          var upPhase = appUpdateLast.phase;
-          if (upPhase === "downloading" || upPhase === "verifying" || upPhase === "checking" || upPhase === "applying") {
-            appUpdateRefresh();
-          }
+        var noticeEl = $("appUpdateNoticeDialog");
+        var upPhase = (appUpdateLast && appUpdateLast.phase) || "";
+        var upActive = upPhase === "downloading" || upPhase === "verifying" || upPhase === "checking" || upPhase === "applying";
+        if (appUpdateLast && upActive && ((aboutEl && aboutEl.open) || (noticeEl && noticeEl.open))) {
+          appUpdateRefresh();
         }
       }).catch(function () {});
     }, 120);
@@ -6121,6 +6284,15 @@
     var apiWasReady = !!api();
 
 
+    var startupUpdateChecked = false;
+    function ensureStartupAppUpdateCheck() {
+      if (startupUpdateChecked) return;
+      var b = api();
+      if (!b || typeof b.appUpdateCheck !== "function") return;
+      startupUpdateChecked = true;
+      appUpdateAutoChecked = true;
+      appUpdateRunCheck({ silent: true, startup: true });
+    }
     var vulkanProbeAttempted = false;
     function ensureVulkanProbe() {
       if (vulkanProbeAttempted || !api()) return;
@@ -6128,12 +6300,14 @@
       loadVulkanDevices("video", "gpu", true);
       loadVulkanDevices("image", "imgGpu", true);
       }
+    ensureStartupAppUpdateCheck();
     setInterval(function () {
       var ready = !!api();
       if (ready && !apiWasReady) {
         apiWasReady = true; updatePreview(); pollUpdate();
         tryRestoreDispatch();
         ensureVulkanProbe();
+        ensureStartupAppUpdateCheck();
       } else if (!ready) {
         apiWasReady = false;
       }
