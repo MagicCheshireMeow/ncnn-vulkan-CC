@@ -512,8 +512,8 @@ pub fn build_video_command(cfg: &Value, exe: &str) -> CommandResult {
             scale = "1".to_string();
         }
         let scale_value = match scale.parse::<f64>() {
-            Ok(value) => value,
-            Err(_) => {
+            Ok(value) if value.is_finite() => value,
+            _ => {
                 errors.push(format!("LoRA 强度 {} 不是有效数字", scale));
                 1.0
             }
@@ -1084,6 +1084,22 @@ mod tests {
             EXE,
         );
         assert!(r.errors.iter().any(|e| e.contains("不能同时")), "B5c mutual exclusion error: {:?}", r.errors);
+    }
+
+
+    #[test]
+    fn lora_scale_rejects_non_finite_values() {
+        for bad in ["NaN", "inf", "-inf", "Infinity"] {
+            let r = build_video_command(
+                &with(&[("loras", json!([{"path": "a.safetensors", "scale": bad}]))]),
+                EXE,
+            );
+            assert!(
+                r.errors.iter().any(|e| e.contains("LoRA 强度")),
+                "LoRA 强度 {} 应被拒绝: {:?}",
+                bad, r.errors
+            );
+        }
     }
 
 

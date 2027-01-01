@@ -179,6 +179,7 @@ fn get_app_info() -> Value {
 
 pub fn run() {
     diagnostics::log("run:enter builder");
+    gui_update::cleanup_stale_staging();
     let app = tauri::Builder::default()
 
         .invoke_handler(tauri::generate_handler![

@@ -855,6 +855,18 @@ impl DownloadManager {
             }
             let local_part = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
 
+            if file.size > 0 && local_part > file.size {
+                crate::diagnostics::log(format!(
+                    "download:part_oversize task={} file={} attempt={} part_bytes={} expected={} action=discard",
+                    task.id, file.path, attempt, local_part, file.size
+                ));
+                discard(&part).map_err(|e| format!("清理异常临时文件失败：{}", e))?;
+                self.invalidate_progress(task.id);
+                if attempt == MAX_STREAM_RETRIES {
+                    return Err(format!("本地临时文件大小异常，文件 {} 请重试", file.path));
+                }
+                continue;
+            }
 
             if file.size > 0 && local_part == file.size {
                 match finalize_download(
@@ -916,6 +928,24 @@ impl DownloadManager {
 
 
             if status >= 400 {
+                if status == 416 && local_part > 0 && attempt < MAX_STREAM_RETRIES {
+                    crate::diagnostics::log(format!(
+                        "download:range_not_satisfiable task={} file={} attempt={} part_bytes={} action=discard",
+                        task.id, file.path, attempt, local_part
+                    ));
+                    discard(&part).map_err(|e| format!("清理过期临时文件失败：{}", e))?;
+                    self.invalidate_progress(task.id);
+                    continue;
+                }
+                if (500..=599).contains(&status) && attempt < MAX_STREAM_RETRIES {
+                    crate::diagnostics::log(format!(
+                        "download:http_retry task={} file={} attempt={}/{} status={}",
+                        task.id, file.path, attempt + 1, MAX_STREAM_RETRIES + 1, status
+                    ));
+                    self.invalidate_progress(task.id);
+                    tokio::time::sleep(std::time::Duration::from_millis(200 * (attempt as u64 + 1))).await;
+                    continue;
+                }
                 let final_url = response.url().as_str().to_string();
                 return Err(describe_http_failure(
                     status, &file.path, &url, &final_url, &response_headers,

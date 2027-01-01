@@ -1214,10 +1214,29 @@ fn apply_update_inner(app: &tauri::AppHandle, state: &GuiUpdateState) -> Result<
 }
 
 
+fn cleanup_update_sidecars(exe: &Path) -> usize {
+    let (update, part, backup) = update_staging_paths(exe);
+    let mut removed = 0usize;
+    for path in [update, part, backup] {
+        match fs::remove_file(&path) {
+            Ok(()) => removed += 1,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {}
+        }
+    }
+    removed
+}
+
+
 pub fn cleanup_stale_staging() {
     if let Ok(exe) = std::env::current_exe() {
-        let (_update, part, _backup) = update_staging_paths(&exe);
-        let _ = fs::remove_file(part);
+        let removed = cleanup_update_sidecars(&exe);
+        if removed > 0 {
+            crate::diagnostics::log(format!(
+                "gui_update:stale_sidecars_cleaned count={}",
+                removed
+            ));
+        }
     }
 }
 
@@ -1398,5 +1417,22 @@ mod tests {
     fn percent_encode_path_segment_escapes_spaces() {
         assert_eq!(percent_encode_segment("ncnn vulkan CC.exe"), "ncnn%20vulkan%20CC.exe");
         assert_eq!(percent_encode_segment("v3.12.0"), "v3.12.0");
+    }
+
+    #[test]
+    fn cleanup_removes_stale_update_sidecars_only() {
+        let dir = std::env::temp_dir().join(format!("h3-update-sidecars-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("ncnn vulkan CC.exe");
+        let (update, part, backup) = update_staging_paths(&exe);
+        std::fs::write(&exe, b"current").unwrap();
+        std::fs::write(&update, b"staged").unwrap();
+        std::fs::write(&part, b"partial").unwrap();
+        std::fs::write(&backup, b"old").unwrap();
+        assert_eq!(cleanup_update_sidecars(&exe), 3);
+        assert!(exe.is_file());
+        assert!(!update.exists() && !part.exists() && !backup.exists());
+        assert_eq!(cleanup_update_sidecars(&exe), 0);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

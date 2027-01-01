@@ -52,24 +52,99 @@ fn now_ts() -> f64 {
 
 
 fn open_external_url(url: &str) -> Result<(), String> {
-    if url.trim().is_empty() {
+    let text = url.trim();
+    if text.is_empty() {
         return Err("链接为空".to_string());
     }
-    #[cfg(windows)]
-    {
-        crate::process::hidden_command("cmd")
-            .args(["/C", "start", "", url])
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+    let lower = text.to_ascii_lowercase();
+    if !lower.starts_with("https://") && !lower.starts_with("http://") {
+        return Err("仅支持打开 http/https 链接".to_string());
     }
-    #[cfg(not(windows))]
-    {
-        std::process::Command::new("xdg-open")
-            .arg(url)
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+    tauri_plugin_opener::open_url(text, None::<&str>).map_err(|e| e.to_string())
+}
+
+
+fn prompt_base_section(base_kind: &str) -> &'static str {
+    if base_kind == "program" { "program" } else { "models" }
+}
+
+
+fn patch_prompt_field(
+    state: &AppState,
+    engine: Option<Engine>,
+    base_kind: &str,
+    field: &str,
+    value: &Value,
+) -> Value {
+    let section = prompt_base_section(base_kind);
+    match engine {
+        Some(e) => store(state).patch(
+            "engines",
+            &format!("{}.{}.{}", e.key(), section, field),
+            value,
+        ),
+        None => patch_um(state, section, field, value),
+    }
+}
+
+
+fn read_prompt_field(
+    state: &AppState,
+    engine: Option<Engine>,
+    base_kind: &str,
+    field: &str,
+    default: Value,
+) -> Value {
+    let section = prompt_base_section(base_kind);
+    match engine {
+        Some(e) => store(state).get(
+            &format!("engines.{}.{}.{}", e.key(), section, field),
+            default,
+        ),
+        None => store(state).get(&format!("{}.{}", section, field), default),
+    }
+}
+
+
+fn drop_runtime_prompt(state: &AppState, engine: Option<Engine>, prompt_id: &str) {
+    let cfg = store(state).load();
+    let Some(um) = cfg.get("updateManager") else { return; };
+    let keys: Vec<&str> = match engine {
+        Some(e) => vec![e.key()],
+        None => vec!["video", "image"],
+    };
+    let mut engines = Map::new();
+    for key in keys {
+        let Some(list) = um
+            .get("engines")
+            .and_then(|e| e.get(key))
+            .and_then(|e| e.get("runtimeState"))
+            .and_then(|r| r.get("prompts"))
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        let before = list.len();
+        let kept: Vec<Value> = list
+            .iter()
+            .filter(|p| p.get("id").and_then(Value::as_str) != Some(prompt_id))
+            .cloned()
+            .collect();
+        if kept.len() != before {
+            engines.insert(
+                key.to_string(),
+                json!({"runtimeState": {"prompts": kept}}),
+            );
+        }
+    }
+    if !engines.is_empty() {
+        let saved = store(state).save(&json!({"engines": Value::Object(engines)}));
+        if saved.get("ok").and_then(Value::as_bool) != Some(true) {
+            crate::diagnostics::log(format!(
+                "update:dropPrompt:save_failed prompt_id={} saved={}",
+                prompt_id, saved
+            ));
+        }
     }
 }
 
@@ -432,30 +507,30 @@ pub fn resolve_prompt(
     match action.as_str() {
         "snooze" => {
             if let Some(patch) = result.get("patch").cloned() {
-                let section = patch.get("section").and_then(Value::as_str).unwrap_or("models");
                 let key = patch.get("key").and_then(Value::as_str).unwrap_or("snoozeUntil");
                 let value = patch.get("value").cloned().unwrap_or_else(|| json!(now + 86400.0));
-                let saved = patch_um(&state, section, key, &value);
+                let saved = patch_prompt_field(&state, prompt_engine, &base_kind, key, &value);
                 if saved.get("ok").and_then(Value::as_bool) != Some(true) {
                     return saved;
                 }
             }
+            drop_runtime_prompt(&state, prompt_engine, &prompt_id);
             result["ok"] = json!(true);
         }
         "ignore" => {
             if let Some(patch) = result.get("patch").cloned() {
-                let section = patch.get("section").and_then(Value::as_str).unwrap_or("models");
                 let key = patch.get("key").and_then(Value::as_str).unwrap_or("ignoreRevisions");
-                let current = store(&state).get(&format!("{}.{}", section, key), json!([]));
+                let current = read_prompt_field(&state, prompt_engine, &base_kind, key, json!([]));
                 let mut list = current.as_array().cloned().unwrap_or_default();
                 if !version.is_empty() && !list.iter().any(|v| v.as_str() == Some(version)) {
                     list.push(json!(version));
                 }
-                let saved = patch_um(&state, section, key, &json!(list));
+                let saved = patch_prompt_field(&state, prompt_engine, &base_kind, key, &json!(list));
                 if saved.get("ok").and_then(Value::as_bool) != Some(true) {
                     return saved;
                 }
             }
+            drop_runtime_prompt(&state, prompt_engine, &prompt_id);
             result["ok"] = json!(true);
         }
         "specify" => {
@@ -508,19 +583,38 @@ pub fn resolve_prompt(
 
 #[tauri::command(rename = "clearSnooze")]
 pub fn clear_snooze(kind: String, state: State<'_, AppState>) -> Value {
-    let section = if kind == "program" { "program" } else { "models" };
-    patch_um(&state, section, "snoozeUntil", &json!(0))
+    let section = prompt_base_section(if kind == "program" { "program" } else { "models" });
+    let mut leaf = Map::new();
+    leaf.insert(section.to_string(), json!({"snoozeUntil": 0}));
+    let leaf = Value::Object(leaf);
+    let mut engines = Map::new();
+    for key in ["video", "image"] {
+        engines.insert(key.to_string(), leaf.clone());
+    }
+    let mut patch = Map::new();
+    patch.insert("engines".to_string(), Value::Object(engines));
+    patch.insert(section.to_string(), json!({"snoozeUntil": 0}));
+    store(&state).save(&Value::Object(patch))
 }
 
 #[tauri::command(rename = "clearIgnore")]
 pub fn clear_ignore(kind: String, state: State<'_, AppState>) -> Value {
-    let (section, key) = if kind == "program" {
-        ("program", "ignoreVersions")
-    } else {
-
-        ("models", "ignoreRevisions")
-    };
-    patch_um(&state, section, key, &json!([]))
+    let section = prompt_base_section(if kind == "program" { "program" } else { "models" });
+    let field = if kind == "program" { "ignoreVersions" } else { "ignoreRevisions" };
+    let mut inner = Map::new();
+    inner.insert(field.to_string(), json!([]));
+    let inner = Value::Object(inner);
+    let mut leaf = Map::new();
+    leaf.insert(section.to_string(), inner.clone());
+    let leaf = Value::Object(leaf);
+    let mut engines = Map::new();
+    for key in ["video", "image"] {
+        engines.insert(key.to_string(), leaf.clone());
+    }
+    let mut patch = Map::new();
+    patch.insert("engines".to_string(), Value::Object(engines));
+    patch.insert(section.to_string(), inner);
+    store(&state).save(&Value::Object(patch))
 }
 
 
@@ -930,29 +1024,70 @@ pub fn choose_location(_kind: String, _state: State<'_, AppState>) -> Value {
 }
 
 #[tauri::command(rename = "confirmLocation")]
+fn parse_location_kind(kind: &str) -> Option<(Option<Engine>, &'static str)> {
+    match kind {
+        "program" => Some((None, "program")),
+        "model" | "models" => Some((None, "models")),
+        _ => {
+            let (engine_part, kind_part) = kind.rsplit_once('-')?;
+            let engine = match engine_part {
+                "video" => Engine::Video,
+                "image" => Engine::Image,
+                _ => return None,
+            };
+            let base = match kind_part {
+                "program" => "program",
+                "model" | "models" => "models",
+                _ => return None,
+            };
+            Some((Some(engine), base))
+        }
+    }
+}
+
+
+#[tauri::command(rename = "confirmLocation")]
 pub fn confirm_location(
     kind: String, path: String, force: bool, state: State<'_, AppState>,
 ) -> Value {
-
+    let Some((kind_engine, base_kind)) = parse_location_kind(&kind) else {
+        return json!({"ok": false, "errors": [format!("未知位置类型：{}", kind)]});
+    };
     let target = path.trim().to_string();
     let mut warnings: Vec<String> = Vec::new();
-    if kind == "program" {
+    if base_kind == "program" {
+        let engine = kind_engine.unwrap_or(Engine::Video);
         let candidate = Path::new(&target);
         let base = candidate.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if !candidate.is_file() || !base.eq_ignore_ascii_case(crate::constants::CLI_EXE_NAME) {
+        let expected_exe = engine.spec().exe;
+        if !candidate.is_file() || !base.eq_ignore_ascii_case(expected_exe) {
             return json!({
                 "ok": false,
-                "errors": [format!("请选择名为 {} 的可执行文件", crate::constants::CLI_EXE_NAME)]
+                "errors": [format!("请选择名为 {} 的可执行文件", expected_exe)]
             });
         }
         let directory = candidate
             .parent()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let version = crate::update::resolver::VersionResolver::parse_program_tag(&directory, "video");
-        let saved = store(&state).save(&json!({
-            "program": {"cliDir": directory, "version": version}
-        }));
+        let version = crate::update::resolver::VersionResolver::parse_program_tag(&directory, engine.key());
+        let saved = if kind_engine.is_some() {
+            let mut engine_node = Map::new();
+            engine_node.insert("cliDir".to_string(), json!(directory));
+            engine_node.insert("version".to_string(), json!(version));
+            let mut engines = Map::new();
+            engines.insert(engine.key().to_string(), Value::Object(engine_node));
+            let mut patch = Map::new();
+            patch.insert("engines".to_string(), Value::Object(engines));
+            if engine == Engine::Video {
+                patch.insert("program".to_string(), json!({"cliDir": directory, "version": version}));
+            }
+            store(&state).save(&Value::Object(patch))
+        } else {
+            store(&state).save(&json!({
+                "program": {"cliDir": directory, "version": version}
+            }))
+        };
         if saved.get("ok").and_then(Value::as_bool) != Some(true) {
             return saved;
         }
@@ -960,31 +1095,50 @@ pub fn confirm_location(
             "ok": true, "version": version, "warnings": warnings, "note": "下次启动生效"
         });
     }
-    if kind != "model" && kind != "models" {
-        return json!({"ok": false, "errors": [format!("未知位置类型：{}", kind)]});
-    }
+    let engine = kind_engine.unwrap_or(Engine::Video);
+    let key = engine.key();
     let target_path = Path::new(&target);
     if !target_path.is_dir() {
         return json!({"ok": false, "errors": ["所选路径不是有效目录"]});
     }
     let cfg = um(&state);
-    let models = cfg.get("models").cloned().unwrap_or_else(|| json!({}));
-    let workflows: Vec<String> = match models.get("workflows").and_then(Value::as_array) {
-        Some(arr) => {
-            let list: Vec<String> = arr
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect();
-            if list.is_empty() { vec!["t2va".to_string()] } else { list }
+    let emodels = cfg
+        .get("engines")
+        .and_then(|e| e.get(key))
+        .and_then(|e| e.get("models"))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let legacy_models = cfg.get("models").cloned().unwrap_or_else(|| json!({}));
+    let field_value = |name: &str| -> Option<Value> {
+        if let Some(value) = emodels.get(name) {
+            return Some(value.clone());
         }
-        None => vec!["t2va".to_string()],
+        if key == "video" {
+            legacy_models.get(name).cloned()
+        } else {
+            None
+        }
     };
-    let video_ref = models.get("videoRef").and_then(Value::as_bool).unwrap_or(true);
-    let full = models.get("full").and_then(Value::as_bool).unwrap_or(false);
-    let groups = crate::update::resolver::ModelCatalog::install_status_video(
-        target_path, &workflows, video_ref, full,
-    );
+    let groups = if key == "image" {
+        let groups: Vec<String> = engine.spec().groups.iter().map(|g| g.to_string()).collect();
+        crate::update::resolver::ModelCatalog::install_status_engine(target_path, key, &groups)
+    } else {
+        let workflows: Vec<String> = field_value("workflows")
+            .and_then(|value| value.as_array().cloned())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .filter(|list| !list.is_empty())
+            .unwrap_or_else(|| vec!["t2va".to_string()]);
+        let video_ref = field_value("videoRef").and_then(|v| v.as_bool()).unwrap_or(true);
+        let full = field_value("full").and_then(|v| v.as_bool()).unwrap_or(false);
+        crate::update::resolver::ModelCatalog::install_status_video(
+            target_path, &workflows, video_ref, full,
+        )
+    };
     if !groups.values().any(|v| *v) {
         warnings.push("目录可能不完整：未发现所选档位的关键模型文件".to_string());
         if !force {
@@ -993,23 +1147,33 @@ pub fn confirm_location(
             });
         }
     }
-    let revision = crate::update::runtime::RuntimeChecker::persisted_state(&cfg, "video")
+    let revision = crate::update::runtime::RuntimeChecker::persisted_state(&cfg, key)
         .get("models")
         .and_then(|m| m.get("remote"))
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let mut patch_models = Map::new();
     let normalized = crate::util::path::normalize_path(&target);
-    patch_models.insert(
-        "root".into(),
-        json!(normalized.to_string_lossy().into_owned()),
-    );
-    let existing_rev = models.get("revision").and_then(Value::as_str).unwrap_or("");
-    if !revision.is_empty() && existing_rev.is_empty() {
-        patch_models.insert("revision".into(), json!(revision));
-    }
-    let saved = store(&state).save(&json!({"models": Value::Object(patch_models)}));
+    let normalized_str = normalized.to_string_lossy().into_owned();
+    let saved = if kind_engine.is_some() {
+        let existing_rev = emodels.get("revision").and_then(Value::as_str).unwrap_or("");
+        let mut engine_patch = Map::new();
+        engine_patch.insert("modelRoot".into(), json!(normalized_str));
+        if !revision.is_empty() && existing_rev.is_empty() {
+            engine_patch.insert("models".into(), json!({"revision": revision.clone()}));
+        }
+        let mut engines = Map::new();
+        engines.insert(key.to_string(), Value::Object(engine_patch));
+        store(&state).save(&json!({"engines": Value::Object(engines)}))
+    } else {
+        let existing_rev = legacy_models.get("revision").and_then(Value::as_str).unwrap_or("");
+        let mut patch_models = Map::new();
+        patch_models.insert("root".into(), json!(normalized_str));
+        if !revision.is_empty() && existing_rev.is_empty() {
+            patch_models.insert("revision".into(), json!(revision.clone()));
+        }
+        store(&state).save(&json!({"models": Value::Object(patch_models)}))
+    };
     if saved.get("ok").and_then(Value::as_bool) != Some(true) {
         return saved;
     }
@@ -1144,6 +1308,34 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+
+    #[test]
+    fn engine_prompt_targets_use_engine_sections() {
+        let (_, engine, kind) = prompt_target("image-model-outdated", &json!({"object": "image-model"}));
+        assert_eq!(engine, Some(Engine::Image));
+        assert_eq!(kind, "model");
+        assert_eq!(prompt_base_section(&kind), "models");
+        let (_, engine, kind) = prompt_target("video-program-outdated", &json!({"object": "video-program"}));
+        assert_eq!(engine, Some(Engine::Video));
+        assert_eq!(kind, "program");
+        assert_eq!(prompt_base_section(&kind), "program");
+    }
+
+    #[test]
+    fn location_kind_parses_engine_and_legacy() {
+        assert_eq!(parse_location_kind("program"), Some((None, "program")));
+        assert_eq!(parse_location_kind("model"), Some((None, "models")));
+        assert_eq!(parse_location_kind("image-program"), Some((Some(Engine::Image), "program")));
+        assert_eq!(parse_location_kind("video-model"), Some((Some(Engine::Video), "models")));
+        assert_eq!(parse_location_kind("unknown-kind"), None);
+    }
+
+    #[test]
+    fn external_url_rejects_non_http_schemes() {
+        assert!(open_external_url("").is_err());
+        assert!(open_external_url("file:///C:/Windows/System32/calc.exe").is_err());
+        assert!(open_external_url("javascript:alert(1)").is_err());
+    }
 
     #[test]
     fn p04_groups_option_accepts_missing_key() {

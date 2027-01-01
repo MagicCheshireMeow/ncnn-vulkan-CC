@@ -249,15 +249,29 @@ pub fn show_help(engine: Option<String>, state: State<'_, AppState>) -> Value {
 }
 
 
+fn vulkan_cache_key(key: &str, exe: &str) -> String {
+    let meta = std::fs::metadata(exe).ok();
+    let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    let modified = meta
+        .as_ref()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{}|{}|{}|{}", key, exe, len, modified)
+}
+
+
 fn probe_vulkan_cached(state: &AppState, key: &str) -> Value {
-    if let Some(probe) = crate::vulkan::cache_get(key) {
+    let resolved = resolve_cli_state(state, key);
+    let cache_key = vulkan_cache_key(key, &resolved.exe);
+    if let Some(probe) = crate::vulkan::cache_get(&cache_key) {
         let mut value = probe.to_value();
         value["ok"] = json!(true);
         value["engine"] = json!(key);
         value["cached"] = json!(true);
         return value;
     }
-    let resolved = resolve_cli_state(state, key);
     let started = std::time::Instant::now();
     match crate::vulkan::probe(
         Path::new(&resolved.exe),
@@ -287,7 +301,7 @@ fn probe_vulkan_cached(state: &AppState, key: &str) -> Value {
                 probe.cpu_available,
                 started.elapsed().as_millis()
             ));
-            crate::vulkan::cache_put(key, probe);
+            crate::vulkan::cache_put(&cache_key, probe);
             value
         }
         Err(reason) => {

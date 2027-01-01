@@ -1042,64 +1042,94 @@ pub(crate) fn url_download_key(url: &str) -> String {
 }
 
 
+fn curl_download_skill(
+    url: &str,
+    part: &str,
+    resume: bool,
+) -> std::io::Result<std::process::Output> {
+    let mut cmd = std::process::Command::new("curl.exe");
+    cmd.args([
+        "-L", "--fail", "--silent", "--show-error",
+        "--retry", "3", "--retry-delay", "2",
+        "--connect-timeout", "15", "--max-time", "600",
+    ]);
+    if resume {
+        cmd.args(["-C", "-"]);
+    }
+    cmd.args([
+        "-A", concat!("ncnn-vulkan-CC/", env!("CARGO_PKG_VERSION")),
+        "-o", part, url,
+    ]);
+    cmd.output()
+}
+
+
 pub fn install_from_url(input: &str) -> Result<ImportResult, String> {
     let url = normalize_skill_url(input)?;
     let partial_dir = crate::constants::app_dir().join("downloads").join("skills");
     let _ = fs::create_dir_all(&partial_dir);
     let part = partial_dir.join(format!("{}.part", url_download_key(&url)));
     let part_str = part.to_string_lossy().to_string();
-    let tmp_dir = std::env::temp_dir().join(format!("h3-skill-dl-{}", uuid::Uuid::new_v4()));
-    if let Err(e) = fs::create_dir_all(&tmp_dir) {
-        return Err(format!("创建下载临时目录失败：{}", e));
-    }
-    let dest = tmp_dir.join("download.bin");
-    let dest_str = dest.to_string_lossy().to_string();
     let root = skills_dir();
-    let result = (|| -> Result<ImportResult, String> {
-        let out = std::process::Command::new("curl.exe")
-            .args([
-                "-L", "--fail", "--silent", "--show-error",
-                "--retry", "3", "--retry-delay", "2",
-                "--connect-timeout", "15", "--max-time", "600",
-                "-C", "-",
-                "-A", concat!("ncnn-vulkan-CC/", env!("CARGO_PKG_VERSION")),
-                "-o", &part_str, &url,
-            ])
-            .output()
+
+    let mut out = curl_download_skill(&url, &part_str, true)
+        .map_err(|e| format!("无法运行 curl.exe 下载技能：{}", e))?;
+    let mut code = out.status.code();
+    let mut have = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+    if !out.status.success() && have > 0 && matches!(code, Some(22) | Some(33)) {
+        crate::diagnostics::log(format!(
+            "skills:url_resume_fallback hash={} code={:?} part_bytes={} action=restart",
+            url_download_key(&url), code, have
+        ));
+        let _ = fs::remove_file(&part);
+        out = curl_download_skill(&url, &part_str, false)
             .map_err(|e| format!("无法运行 curl.exe 下载技能：{}", e))?;
-        let code = out.status.code();
-        let have = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-        let complete_hint = (code == Some(22) || code == Some(33)) && have > 0;
-        if !out.status.success() && !complete_hint {
-            let err = String::from_utf8_lossy(&out.stderr)
-                .trim()
-                .chars()
-                .take(300)
-                .collect::<String>();
-            let why = if err.is_empty() { format!("curl 退出码 {:?}", code) } else { err };
+        code = out.status.code();
+        have = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+    }
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr)
+            .trim()
+            .chars()
+            .take(300)
+            .collect::<String>();
+        let why = if err.is_empty() { format!("curl 退出码 {:?}", code) } else { err };
+        if have > 0 {
             return Err(format!(
                 "下载技能失败：{}（已下载 {:.1} MB 已保留，再次点击「从链接安装」将从断点续传）",
                 why,
                 have as f64 / 1048576.0
             ));
         }
-        if have == 0 {
-            return Err("下载内容为空".to_string());
+        let _ = fs::remove_file(&part);
+        return Err(format!("下载技能失败：{}", why));
+    }
+    if have == 0 {
+        let _ = fs::remove_file(&part);
+        return Err("下载内容为空".to_string());
+    }
+    if have > MAX_SKILL_DOWNLOAD_BYTES {
+        let _ = fs::remove_file(&part);
+        return Err("下载文件超过 64MB，已拒绝安装技能".to_string());
+    }
+
+    let result = (|| -> Result<ImportResult, String> {
+        let mut head = [0u8; 512];
+        let mut file = fs::File::open(&part).map_err(|e| format!("读取下载文件失败：{}", e))?;
+        let n = file.read(&mut head).map_err(|e| format!("读取下载文件失败：{}", e))?;
+        let head = &head[..n];
+        if head.starts_with(&[0x50, 0x4b, 0x03, 0x04])
+            || head.starts_with(&[0x50, 0x4b, 0x05, 0x06])
+        {
+            return import_zip_to(&part_str, &root);
         }
-        if have > MAX_SKILL_DOWNLOAD_BYTES {
-            let _ = fs::remove_file(&part);
-            return Err("下载文件超过 64MB，已拒绝安装技能".to_string());
-        }
-        fs::copy(&part, &dest).map_err(|e| format!("读取下载文件失败：{}", e))?;
-        let bytes = fs::read(&dest).map_err(|e| format!("读取下载文件失败：{}", e))?;
-        if bytes.starts_with(&[0x50, 0x4b, 0x03, 0x04]) || bytes.starts_with(&[0x50, 0x4b, 0x05, 0x06]) {
-            return import_zip_to(&dest_str, &root);
-        }
+        drop(file);
+        let bytes = fs::read(&part).map_err(|e| format!("读取下载文件失败：{}", e))?;
         let url_path = url.split('?').next().unwrap_or(&url).split('#').next().unwrap_or(&url).to_lowercase();
         if bytes.iter().take(64).any(|b| *b == b'{') {
             let text = String::from_utf8_lossy(&bytes);
             if text.contains(EXPORT_KIND) {
-                let s = import_file_to(&root, &dest_str)?;
+                let s = import_file_to(&root, &part_str)?;
                 return Ok(ImportResult { imported: vec![s.id], skipped: Vec::new() });
             }
         }
@@ -1111,16 +1141,10 @@ pub fn install_from_url(input: &str) -> Result<ImportResult, String> {
         }
         Err("无法识别链接内容：支持 GitHub 仓库链接、ZIP 压缩包直链、raw SKILL.md 或 .skill.json 导出文件".to_string())
     })();
-    let keep_partial = match &result {
-        Ok(_) => false,
-        Err(e) => !(e.contains("无法识别") || e.contains("超过 64MB")),
-    };
-    if !keep_partial {
-        let _ = fs::remove_file(&part);
-    }
-    let _ = fs::remove_dir_all(&tmp_dir);
+    let _ = fs::remove_file(&part);
     result
 }
+
 
 #[cfg(test)]
 mod tests {

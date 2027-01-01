@@ -171,7 +171,7 @@ pub fn describe_http_failure(
             status, file_path
         ),
         400..=499 => format!("HTTP {}：下载被服务器拒绝，文件 {}。请切换下载源或稍后重试。", status, file_path),
-        _ => format!("HTTP {}：服务器暂时不可用，文件 {}，将自动重试。", status, file_path),
+        _ => format!("HTTP {}：服务器暂时不可用，文件 {}，请稍后重试。", status, file_path),
     }
 }
 

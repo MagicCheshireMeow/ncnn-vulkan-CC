@@ -794,7 +794,7 @@
       .then(function (r) { return r && r.ok ? { ok: true, path: r.path || "" } : { ok: false, path: "" }; });
   }
   function chooseLocationJS(kind) {
-    var isProgram = kind === "program";
+    var isProgram = kind === "program" || /-program$/.test(String(kind || ""));
     return fileBrowser({ mode: isProgram ? "exe" : "folder", filterKey: isProgram ? "exe" : "any" })
       .then(function (r) {
         var paths = (r && r.paths) || [];
@@ -3235,7 +3235,7 @@
           });
         }
       } else if (r.next === "location") {
-        locationFlow(p.object === "program" ? "program" : "model");
+        locationFlow(String(p.object || (p.id && p.id.indexOf("program-") >= 0 ? "program" : "model")));
       } else if (r.next === "download" || r.next === "downloadAll") {
         toast("下载任务已加入队列");
       } else if (r.next === "switch_source") {
