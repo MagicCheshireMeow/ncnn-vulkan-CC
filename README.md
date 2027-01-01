@@ -1,6 +1,6 @@
 # ncnn vulkan CC
 
-[![Release](https://img.shields.io/badge/Release-v3.13.1-2563EB)](https://github.com/MagicCheshireMeow/ncnn-vulkan-CC/releases)
+[![Release](https://img.shields.io/badge/Release-v3.14.0-2563EB)](https://github.com/MagicCheshireMeow/ncnn-vulkan-CC/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-10B981)](#下载与运行)
 
 **ncnn vulkan CC** 是面向 [ncnn-vulkan](https://github.com/nihui) 系列推理引擎的 Windows 桌面图形界面，使用 **Tauri 2 + Rust** 构建为单文件绿色程序，前端为纯静态 HTML / CSS / JavaScript。项目只负责 GUI 调度、参数构建、任务队列、下载与资产管理，不包含也不修改引擎本体。
@@ -18,6 +18,7 @@
 ## 功能特性
 
 - **双壳界面**：极简模式适合快速单次生成；工作台模式提供创作台、资产中心、任务队列、模型与引擎、技能库、日志与完整设置。
+- **最小化到托盘**：关闭窗口时提供「取消 / 最小化到托盘 / 退出并关闭」三选；最小化到托盘后生成与下载任务在后台继续运行，左键点击托盘图标恢复主窗口，右键菜单可显示主窗口或退出。
 - **双引擎管理**：支持 `MiniMax H3 Video`（文生视频 / 首尾帧 / 多模态参考 Ref2VA 等）与 `MiniMax H3 Image`（文生图 / 编辑），自动检测外部 CLI 版本、Vulkan 设备与模型状态。
 - **生成任务队列**：串行队列、配置快照、暂停 / 继续 / 停止 / 重试 / 删除、重启恢复、输出打开；极简模式内置任务队列抽屉。
 - **资产中心**：作品、参考素材、提示词、模型与配方四个分区；支持参考素材多选导入、分类、备注、搜索筛选、批量移除与缩略图，并可在创作台直接调用素材库。

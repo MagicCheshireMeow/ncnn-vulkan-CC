@@ -6,7 +6,7 @@ use std::path::PathBuf;
 pub const APP_TITLE: &str = "ncnn vulkan CC";
 
 
-pub const VERSION: &str = "3.13.1";
+pub const VERSION: &str = "3.14.0";
 
 pub const CONFIG_FILE: &str = "ncnn vulkan CC-config.json";
 
@@ -60,7 +60,7 @@ mod tests {
     #[test]
     fn constants_match_python_literals() {
         assert_eq!(APP_TITLE, "ncnn vulkan CC");
-        assert_eq!(VERSION, "3.13.1");
+        assert_eq!(VERSION, "3.14.0");
         assert_eq!(CONFIG_FILE, "ncnn vulkan CC-config.json");
         assert_eq!(QUEUE_FILE_NAME, "generation-queue.json");
         assert_eq!(QUEUE_FILE_VERSION, 1);

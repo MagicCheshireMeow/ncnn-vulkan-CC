@@ -55,6 +55,8 @@
     winState: [],
     onWindowState: ["state", "maximized"],
     requestClose: [],
+    hideToTray: [],
+    forceClose: [],
     confirmForceClose: ["token"],
     confirmCloseCancel: ["token"],
     browseConfig: [],
@@ -495,6 +497,11 @@
     if (resolve) resolve({ accepted: !!value, stale: false });
   }
   function dismissConfirm(token) {
+    if (String(token || "") && String(token) === closeConfirmToken) {
+      closeConfirmToken = "";
+      var cdlg = $("closeConfirmDialog");
+      if (cdlg && cdlg.open) cdlg.close();
+    }
     if (String(token || "") && String(token) !== confirmToken) return;
     var dlg = $("confirmDialog");
     if (dlg && dlg.open) dlg.close();
@@ -512,6 +519,72 @@
   }
 
 
+  var closeConfirmToken = "";
+  function openCloseConfirm(token) {
+    var dlg = $("closeConfirmDialog");
+    if (!dlg) return;
+    closeConfirmToken = String(token || "");
+    var queuedTasks = (lastQueueList && Array.isArray(lastQueueList.tasks)) ? lastQueueList.tasks : [];
+    var unfinished = queuedTasks.filter(function (task) {
+      return ["succeeded", "failed"].indexOf(String(task.status || "")) < 0;
+    }).length;
+    var body = $("closeConfirmBody");
+    if (body) body.textContent = unfinished > 0
+      ? ("队列已保存，下次启动将自动恢复 " + unfinished + " 个任务并继续。选择「最小化到托盘」可让任务在后台继续运行。")
+      : "关闭后将中断正在运行和排队中的任务。选择「最小化到托盘」可让任务在后台继续运行。";
+    if (!dlg.open) dlg.showModal();
+    setTimeout(function () { try { $("closeTrayBtn").focus(); } catch (e) {  } }, 0);
+  }
+  function cancelCloseConfirm() {
+    var token = closeConfirmToken;
+    closeConfirmToken = "";
+    var dlg = $("closeConfirmDialog");
+    if (dlg && dlg.open) dlg.close();
+    var real = api();
+    if (token && real && real.confirmCloseCancel) {
+      try { Promise.resolve(real.confirmCloseCancel(token)).catch(function () {  }); } catch (e) {  }
+    }
+  }
+  function trayFromCloseConfirm() {
+    var token = closeConfirmToken;
+    closeConfirmToken = "";
+    var dlg = $("closeConfirmDialog");
+    if (dlg && dlg.open) dlg.close();
+    var real = api();
+    if (!real) { toast("后台服务尚未就绪，请稍候重试"); return; }
+    var release = token
+      ? Promise.resolve(real.confirmCloseCancel(token)).catch(function () { return null; })
+      : Promise.resolve(null);
+    release.then(function () { return real.hideToTray(); }).then(function (r) {
+      if (r && r.ok === false) toast(((r && r.errors) || ["最小化到托盘失败"]).join("；"));
+    }).catch(function (e) { toast("最小化到托盘失败：" + e); });
+  }
+  function quitFromCloseConfirm() {
+    var token = closeConfirmToken;
+    closeConfirmToken = "";
+    var dlg = $("closeConfirmDialog");
+    if (dlg && dlg.open) dlg.close();
+    var real = api(); if (!real) return;
+    var req = token ? real.confirmForceClose(token) : real.forceClose();
+    Promise.resolve(req).then(function (r) {
+      if (r && r.ok === false && token) {
+        return Promise.resolve(real.forceClose()).then(function (r2) {
+          if (r2 && r2.ok === false) toast(((r2 && r2.errors) || ["退出失败"]).join("；"));
+        });
+      }
+      if (r && r.ok === false) toast(((r && r.errors) || ["退出失败"]).join("；"));
+    }).catch(function (e) { toast("退出失败：" + e); });
+  }
+  function bindCloseConfirmDialog() {
+    $("closeCancelBtn").onclick = cancelCloseConfirm;
+    $("closeConfirmXBtn").onclick = cancelCloseConfirm;
+    $("closeTrayBtn").onclick = trayFromCloseConfirm;
+    $("closeQuitBtn").onclick = quitFromCloseConfirm;
+    $("closeConfirmDialog").addEventListener("cancel", function (e) { e.preventDefault(); cancelCloseConfirm(); });
+    $("closeConfirmDialog").addEventListener("click", function (e) {
+      if (e.target === $("closeConfirmDialog")) cancelCloseConfirm();
+    });
+  }
   var fb = {
     mode: "files", filterKey: "any", multiple: false, resolve: null,
     path: "", parent: "", dirs: [], files: [], selected: {},
@@ -3200,23 +3273,7 @@
         } else if (ev.kind === "toast" && p.message) {
           toast(p.message);
         } else if (ev.kind === "ui_command" && p.cmd === "close_confirm") {
-          var queuedTasks = (lastQueueList && Array.isArray(lastQueueList.tasks)) ? lastQueueList.tasks : [];
-          var unfinished = queuedTasks.filter(function (task) {
-            return ["succeeded", "failed"].indexOf(String(task.status || "")) < 0;
-          }).length;
-          var closeBody = unfinished > 0
-            ? ("队列已保存，下次启动将自动恢复 " + unfinished + " 个任务并继续。确定要关闭吗？")
-            : CLOSE_CONFIRM_TEXT;
-          confirmDialog({
-            title: "关闭程序", body: closeBody,
-            okText: "是，关闭", cancelText: "否，留在程序",
-            danger: true, defaultCancel: true, token: p.token
-          }).then(function (result) {
-            if (!result || result.stale) return;
-            var real = api(); if (!real) return;
-            if (result.accepted) real.confirmForceClose(p.token);
-            else real.confirmCloseCancel(p.token);
-          });
+          openCloseConfirm(p.token);
         } else if (ev.kind === "ui_command" && p.cmd === "dismiss_confirm") {
           dismissConfirm(p.token);
         } else if (ev.kind === "window_transparency") {
@@ -5842,7 +5899,7 @@
 
     $("winMinBtn").onclick = function () { a.winMinimize(); };
     $("winMaxBtn").onclick = function () { a.winToggleMaximize(); };
-    $("winCloseBtn").onclick = function () { a.requestClose(); };
+    $("winCloseBtn").onclick = function () { openCloseConfirm(""); };
     a.winState().then(function (s) { if (s && s.ok) applyWindowState(s); }).catch(function () {});
     a.getAppInfo().then(function (info) {
       if (!info || !info.ok) return;
@@ -5856,6 +5913,7 @@
       document.title = info.title + " " + info.version;
     }).catch(function () {});
     bindConfirmDialog();
+    bindCloseConfirmDialog();
     bindFileBrowser();
     bindQueue();
     bindMinQueue();

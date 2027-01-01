@@ -31,6 +31,8 @@ pub mod queue;
 
 pub mod skills;
 
+pub mod tray;
+
 pub mod util;
 
 pub mod update;
@@ -48,9 +50,9 @@ mod tests;
 
 #[allow(unused_imports)]
 use commands::window::{
-    get_window_backdrop, get_window_transparency, on_window_state, set_window_backdrop,
-    set_window_transparency, win_maximize, win_minimize, win_restore, win_state,
-    win_toggle_maximize,
+    force_close, get_window_backdrop, get_window_transparency, hide_to_tray, on_window_state,
+    set_window_backdrop, set_window_transparency, win_maximize, win_minimize, win_restore,
+    win_state, win_toggle_maximize,
 };
 use lifecycle::{confirm_close_cancel, confirm_force_close, set_busy};
 
@@ -180,7 +182,7 @@ pub fn run() {
             commands::app::run_command,
             commands::app::stop_process, commands::app::poll_logs,
             commands::app::get_update_state, commands::app::poll_update_events,
-            commands::app::request_close,
+            commands::app::request_close, hide_to_tray, force_close,
             commands::app::bind_window, commands::app::apply_startup_transparency,
             commands::app::ui_log,
 
@@ -224,7 +226,21 @@ pub fn run() {
             commands::app_update::app_update_download,
             commands::app_update::app_update_apply
         ])
-        .build(tauri::generate_context!())
+        .on_window_event(|window, event| {
+            if let TauriWindowEvent::CloseRequested { api, .. } = event {
+                let app_handle = window.app_handle();
+                if let Some(state) = app_handle.try_state::<AppState>() {
+                    if !state.close_guard.should_force_exit() {
+                        api.prevent_close();
+                        diagnostics::log(format!(
+                            "window:close_requested label={} action=confirm",
+                            window.label()
+                        ));
+                        lifecycle::emit_close_confirm(state.inner());
+                    }
+                }
+            }
+        })        .build(tauri::generate_context!())
         .unwrap_or_else(|error| {
             diagnostics::log(format!("run:build_failed={}", error));
             panic!("Tauri 应用构建失败: {}", error);
@@ -238,7 +254,11 @@ pub fn run() {
         removed, remaining
     ));
     let handle = app.handle().clone();
-    app.manage(AppState::new(handle));
+    app.manage(AppState::new(handle.clone()));
+    match tray::setup(&handle) {
+        Ok(()) => diagnostics::log("tray:setup_ok"),
+        Err(error) => diagnostics::log(format!("tray:setup_failed={}", error)),
+    }
     diagnostics::log("run:state_managed_pre_run");
     diagnostics::log("run:entering event loop");
 

@@ -3,7 +3,7 @@
 use serde_json::{json, Value};
 use tauri::utils::config::WindowEffectsConfig;
 use tauri::window::{Effect, EffectsBuilder};
-use tauri::{Manager, State, WebviewWindow, Window};
+use tauri::{AppHandle, Manager, State, WebviewWindow, Window};
 
 use crate::config::{Config, ConfigStore};
 use crate::events::{
@@ -450,6 +450,30 @@ pub fn on_window_state(
         state: name,
         maximized,
     });
+    json!({"ok": true})
+}
+
+#[tauri::command(rename = "hideToTray")]
+pub fn hide_to_tray(window: WebviewWindow, _state: State<'_, AppState>) -> Value {
+    let hide_result = window.hide();
+    crate::tray::force_hide_window(&window);
+    match hide_result {
+        Ok(()) => {
+            crate::diagnostics::log("tray:hide_to_tray ok".to_string());
+            json!({"ok": true})
+        }
+        Err(error) => {
+            crate::diagnostics::log(format!("tray:hide_to_tray failed: {}", error));
+            json!({"ok": false, "errors": [format!("最小化到托盘失败：{}", error)]})
+        }
+    }
+}
+
+#[tauri::command(rename = "forceClose")]
+pub fn force_close(app: AppHandle, state: State<'_, AppState>) -> Value {
+    state.close_guard.allow_force_exit();
+    crate::diagnostics::log("app:force_close".to_string());
+    app.exit(0);
     json!({"ok": true})
 }
 

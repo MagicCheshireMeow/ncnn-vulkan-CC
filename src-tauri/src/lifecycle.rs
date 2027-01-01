@@ -90,6 +90,11 @@ impl CloseGuardState {
     }
 
 
+    pub fn allow_force_exit(&self) {
+        self.force_exit.store(true, Ordering::SeqCst);
+    }
+
+
     pub fn begin_confirm(&self, token: String) {
         if let Ok(mut guard) = self.pending.lock() {
             *guard = Some((token, Instant::now()));
@@ -138,6 +143,17 @@ impl CloseGuardState {
     }
 }
 
+
+pub fn emit_close_confirm(state: &AppState) {
+    let guard = &state.close_guard;
+    guard.expire_stale();
+    let token = Uuid::new_v4().to_string();
+    guard.begin_confirm(token.clone());
+    let _ = state.bus.emit_ui_command(UiCommandPayload {
+        cmd: UiCommand::CloseConfirm,
+        token,
+    });
+}
 
 pub fn on_exit_requested(app: &AppHandle, api: &ExitRequestApi, state: &AppState) {
     let guard = &state.close_guard;
@@ -245,6 +261,16 @@ pub fn confirm_close_cancel(token: String, state: State<'_, AppState>) -> serde_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allow_force_exit_bypasses_close_guard() {
+        let guard = CloseGuardState::default();
+        guard.set_busy(true);
+        assert!(!guard.should_force_exit());
+        guard.allow_force_exit();
+        assert!(guard.should_force_exit());
+        assert!(guard.is_busy(), "强制退出标志不影响任务状态");
+    }
 
     #[test]
     fn idle_app_never_blocks_exit() {

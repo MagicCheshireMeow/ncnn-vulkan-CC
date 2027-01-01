@@ -463,6 +463,16 @@ body, #app, .app-shell { background-color: var(--bg-canvas); }
   gap: 6px;
   padding: 6px 8px 4px 8px;
 }
+.rail-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-left: 8px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .10em;
+  color: var(--rail-muted);
+  white-space: nowrap;
+}
 .rail-collapse {
   width: 28px;
   height: 28px;
@@ -1169,6 +1179,7 @@ dialog {
 dialog[open] { display: flex; flex-direction: column; }
 dialog::backdrop { background: var(--overlay-scrim); }
 #confirmDialog { width: min(92vw, 460px); z-index: var(--z-confirm); }
+#closeConfirmDialog { width: min(92vw, 480px); z-index: var(--z-confirm); }
 #aboutDialog { width: min(92vw, 660px); }
 #configDialog { width: min(92vw, 560px); }
 #helpDialog { width: min(92vw, 860px); }
@@ -1229,7 +1240,12 @@ button.dlg-close, .dlg-close {
 .about-main { display: grid; grid-template-columns: minmax(0, 1fr) 104px; gap: 16px; align-items: start; }
 .about-lines { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .about-line { font-size: var(--fs-md); line-height: 1.7; color: var(--text-1); overflow-wrap: anywhere; }
-.about-link { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; }
+.about-contact { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0; margin-top: 2px; font-size: 12.5px; line-height: 1.6; color: var(--text-2); }
+.about-contact-label { font-weight: 600; color: var(--text-2); }
+.about-link-list { display: flex; flex-direction: column; gap: 3px; min-width: 0; width: 100%; }
+.about-link-row { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+.about-link-tag { flex: 0 0 46px; font-size: 11px; font-weight: 700; letter-spacing: .02em; color: var(--text-3); }
+.about-link { min-width: 0; color: var(--accent-text); font: inherit; font-weight: 600; text-align: left; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; word-break: break-word; }
 .about-link:hover { color: var(--accent-hover); }
 .about-logo { width: 104px; height: 104px; object-fit: contain; border-radius: 12px; flex: 0 0 104px; }
 
@@ -1632,6 +1648,8 @@ html[data-shell="minimal"] #navWorkbench { display: none; }
 html[data-shell="workbench"] #minNav { display: none; }
 html[data-shell="minimal"] .wrap { max-width: 1040px; padding: 0 24px 28px; }
 html[data-shell="minimal"] .engine-page > .page-head { display: none; }
+html[data-shell="workbench"] .engine-page > .page-head,
+html[data-shell="workbench"] .engine-page > .tabs { display: none; }
 html[data-shell="minimal"] .min-crumb {
   display: flex;
   align-items: center;
@@ -1657,6 +1675,7 @@ html[data-shell="minimal"] .settings-head { margin: 0 0 12px; padding: 12px 0 10
 
 
 html[data-rail="collapsed"] .rail { width: var(--rail-w-collapsed); flex-basis: var(--rail-w-collapsed); }
+html[data-rail="collapsed"] .rail-title,
 html[data-rail="collapsed"] .nav-cap,
 html[data-rail="collapsed"] .nav-label,
 html[data-rail="collapsed"] .min-task-text,

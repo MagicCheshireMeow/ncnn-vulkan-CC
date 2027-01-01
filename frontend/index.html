@@ -46,6 +46,7 @@
 <div id="app" class="app-shell">
   <aside id="sidebar" class="rail" aria-label="主导航">
     <div class="rail-head">
+      <span class="rail-title">导航</span>
       <button id="railCollapseBtn" class="rail-collapse" type="button" aria-expanded="true" title="折叠侧栏" aria-label="折叠侧栏">‹</button>
     </div>
     <div class="rail-scroll">
@@ -1035,7 +1036,19 @@
       <div class="about-lines">
         <div class="about-line">ncnn vulkan CC 是面向 ncnn-vulkan 系列的 Windows 桌面图形界面，基于 Tauri 2 + Rust 构建。</div>
         <div class="about-line">版本号：<span id="aboutDialogVersion">3.0.0</span></div>
-        <div class="about-line">反馈和建议：<a class="about-link" href="https://github.com/MagicCheshireMeow/ncnn-vulkan-CC" target="_blank" rel="noopener">https://github.com/MagicCheshireMeow/ncnn-vulkan-CC</a> / <a class="about-link" href="https://cnb.cool/MagicCheshireMeow/ncnn-vulkan-CC" target="_blank" rel="noopener">https://cnb.cool/MagicCheshireMeow/ncnn-vulkan-CC</a></div>
+        <div class="about-contact">
+          <span class="about-contact-label">反馈和建议：</span>
+          <div class="about-link-list">
+            <div class="about-link-row">
+              <span class="about-link-tag">GitHub</span>
+              <a class="about-link" href="https://github.com/MagicCheshireMeow/ncnn-vulkan-CC" target="_blank" rel="noopener" title="打开 GitHub 仓库（反馈与建议）">https://github.com/MagicCheshireMeow/ncnn-vulkan-CC</a>
+            </div>
+            <div class="about-link-row">
+              <span class="about-link-tag">CNB</span>
+              <a class="about-link" href="https://cnb.cool/MagicCheshireMeow/ncnn-vulkan-CC" target="_blank" rel="noopener" title="打开 CNB 仓库（反馈与建议）">https://cnb.cool/MagicCheshireMeow/ncnn-vulkan-CC</a>
+            </div>
+          </div>
+        </div>
       </div>
       <img class="about-logo" src="assets/app-icon.webp" width="104" height="104" alt="ncnn vulkan CC 图标" draggable="false">
     </div>
@@ -1117,6 +1130,15 @@
   </div>
 </dialog>
 
+<dialog id="closeConfirmDialog" role="alertdialog" aria-modal="true" aria-labelledby="closeConfirmTitle" aria-describedby="closeConfirmBody">
+  <div class="dlg-head"><b id="closeConfirmTitle">关闭 ncnn vulkan CC</b><button id="closeConfirmXBtn" class="mini dlg-close" type="button" title="取消" aria-label="取消">×</button></div>
+  <div class="cf-body" id="closeConfirmBody">关闭后将中断正在运行和排队中的任务。选择「最小化到托盘」可让任务在后台继续运行。</div>
+  <div class="dlg-foot">
+    <button id="closeCancelBtn" class="cf-btn" type="button">取消</button>
+    <button id="closeTrayBtn" class="cf-btn primary" type="button">最小化到托盘</button>
+    <button id="closeQuitBtn" class="cf-btn danger" type="button">退出并关闭</button>
+  </div>
+</dialog>
 <dialog id="fileBrowserDialog" aria-labelledby="fbTitle">
   <div class="dlg-head"><b id="fbTitle">选择文件</b><button id="fbCloseBtn" class="mini dlg-close" type="button" title="关闭" aria-label="关闭文件浏览器">×</button></div>
   <div class="dlg-body fb-body">
