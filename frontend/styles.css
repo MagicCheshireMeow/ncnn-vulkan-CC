@@ -531,7 +531,6 @@ body, #app, .app-shell { background-color: var(--bg-canvas); }
 .nav-label, .min-task-text { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .min-task .ebadge, .nav-item .badge { margin-left: auto; flex: 0 0 auto; }
 .min-upgrade { color: var(--rail-fg); margin-top: 8px; border-top: 1px solid rgba(255, 255, 255, .08); border-radius: 0 0 var(--radius-control) var(--radius-control); padding-top: 4px; min-height: 40px; }
-.nav-item.min-settings.active { background: var(--rail-active-bg); color: var(--rail-active-fg); }
 
 
 .rail-pref {
@@ -1184,7 +1183,6 @@ dialog::backdrop { background: var(--overlay-scrim); }
 #aboutDialog { width: min(92vw, 660px); }
 #configDialog { width: min(92vw, 560px); }
 #helpDialog { width: min(92vw, 860px); }
-#fileBrowserDialog { width: min(92vw, 720px); }
 #promptDialog { width: min(92vw, 560px); }
 #promptZoomDialog { width: min(94vw, 860px); }
 .dlg-head {
@@ -1299,18 +1297,6 @@ button.dlg-close, .dlg-close {
 .pz-text { width: 100%; min-height: min(52vh, 460px); resize: vertical; font-family: var(--font-sans); font-size: 14px; line-height: 1.65; }
 
 
-.fb-body { display: flex; flex-direction: column; gap: 8px; }
-.fb-list { flex: 1 1 auto; min-height: 220px; max-height: 46vh; overflow: auto; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--field-bg); }
-.fb-item { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 8px; border-radius: 4px; font-size: var(--fs-sm); cursor: pointer; }
-.fb-item:hover { background: var(--surface-2); }
-.fb-item.selected { background: var(--accent-soft); color: var(--accent-text); }
-.fb-icon { flex: 0 0 18px; width: 18px; text-align: center; color: var(--text-3); }
-.fb-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fb-size { flex: 0 0 auto; font-size: var(--fs-xs); color: var(--text-3); font-variant-numeric: tabular-nums; }
-.fb-empty { padding: 12px; font-size: var(--fs-sm); color: var(--text-3); }
-.fb-foot-name { display: flex; align-items: center; gap: 8px; }
-.fb-foot-name label { flex: 0 0 auto; margin: 0; }
-.fb-foot-name input { flex: 1 1 auto; }
 
 
 .opt { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }

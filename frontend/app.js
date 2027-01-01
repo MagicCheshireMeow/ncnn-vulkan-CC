@@ -609,209 +609,48 @@
       if (e.target === $("closeConfirmDialog")) cancelCloseConfirm();
     });
   }
-  var fb = {
-    mode: "files", filterKey: "any", multiple: false, resolve: null,
-    path: "", parent: "", dirs: [], files: [], selected: {},
-    defaultName: "output.webm", filters: []
-  };
-  function fbSetHint(text) { var h = $("fbHint"); if (h) h.textContent = text || ""; }
-
-
-  function fbSize(n) {
-    var v = Number(n || 0);
-    if (!isFinite(v) || v < 0) v = 0;
-    if (v < 1024) return Math.round(v) + " B";
-    var kb = v / 1024;
-    if (kb < 1024) return kb.toFixed(kb < 10 ? 1 : 0) + " KB";
-    var mb = kb / 1024;
-    if (mb < 1024) return mb.toFixed(1) + " MB";
-    return (mb / 1024).toFixed(1) + " GB";
-  }
-  function fbParent(path) {
-    var text = String(path || "");
-    var cut = Math.max(text.lastIndexOf("\\"), text.lastIndexOf("/"));
-    return cut > 0 ? text.substring(0, cut) : text;
-  }
-  function fbSelectedPaths() {
-    var result = [];
-    fb.files.forEach(function (item) { if (fb.selected[item.path]) result.push(item.path); });
-    return result;
-  }
-  function renderFileList() {
-    var box = $("fbList"); if (!box) return;
-    box.innerHTML = "";
-    if (!fb.dirs.length && !fb.files.length) {
-      var empty = document.createElement("div"); empty.className = "fb-empty";
-      empty.textContent = "此目录没有可显示的条目"; box.appendChild(empty); return;
-    }
-    fb.dirs.forEach(function (item) {
-      var row = document.createElement("div");
-      row.className = "fb-item fb-dir" + (fb.selected[item.path] ? " selected" : "");
-      row.setAttribute("role", "option"); row.dataset.path = item.path;
-      var icon = document.createElement("span"); icon.className = "fb-icon"; icon.textContent = "[+]";
-      var name = document.createElement("span"); name.className = "fb-name"; name.textContent = item.name;
-      row.appendChild(icon); row.appendChild(name);
-      row.onclick = function () {
-        if (fb.mode === "folder") { fb.selected = {}; fb.selected[item.path] = true; renderFileList(); }
-      };
-      row.ondblclick = function () { fbLoad(item.path); };
-      box.appendChild(row);
-    });
-    fb.files.forEach(function (item) {
-      var row = document.createElement("div");
-      row.className = "fb-item fb-file" + (fb.selected[item.path] ? " selected" : "");
-      row.setAttribute("role", "option"); row.dataset.path = item.path;
-      if (fb.multiple) {
-        var check = document.createElement("input"); check.type = "checkbox";
-        check.checked = !!fb.selected[item.path];
-        check.onchange = function () {
-          if (check.checked) fb.selected[item.path] = true; else delete fb.selected[item.path];
-          renderFileList();
-        };
-        row.appendChild(check);
-      }
-      var icon = document.createElement("span"); icon.className = "fb-icon"; icon.textContent = "·";
-      var name = document.createElement("span"); name.className = "fb-name"; name.textContent = item.name;
-      var size = document.createElement("span"); size.className = "fb-size"; size.textContent = fbSize(item.size);
-      row.appendChild(icon); row.appendChild(name); row.appendChild(size);
-      row.onclick = function (e) {
-        if (e.target && e.target.tagName === "INPUT") return;
-
-        if (fb.mode === "folder") return;
-        if (!fb.multiple) fb.selected = {};
-        fb.selected[item.path] = true;
-        if (fb.mode === "save") $("fbName").value = item.name;
-        renderFileList();
-      };
-      box.appendChild(row);
-    });
-  }
-  function fbLoad(path) {
-    var a = lazyApi();
-    a.listDir(path || ".", fb.filterKey).then(function (r) {
-      if (!r || !r.ok) { fbSetHint((r && r.error) || "目录不存在或不可读"); return; }
-      fb.path = r.path || String(path || "");
-      fb.parent = r.parent || fbParent(fb.path);
-      fb.dirs = r.dirs || []; fb.files = r.files || []; fb.selected = {};
-      $("fbPath").value = fb.path;
-      fbSetHint(r.error || "");
-      renderFileList();
-    }).catch(function (e) { fbSetHint("读取目录失败：" + e); });
-  }
-  function closeFileBrowser(result) {
-    var dlg = $("fileBrowserDialog");
-    if (dlg && dlg.open) dlg.close();
-    var resolve = fb.resolve; fb.resolve = null;
-    if (resolve) resolve(result || { ok: false });
-  }
-  function fbConfirm() {
-    var a = lazyApi();
-    if (fb.mode === "folder") {
-      var dirs = Object.keys(fb.selected);
-      var chosen = dirs.length ? dirs[0] : fb.path;
-      if (!chosen) { fbSetHint("请先选择文件夹"); return; }
-      a.rememberDir(chosen);
-      closeFileBrowser({ ok: true, path: chosen });
-      return;
-    }
-    if (fb.mode === "save") {
-      var name = String($("fbName").value || "").trim();
-      if (!name) { fbSetHint("请输入文件名"); return; }
-      var absolute = /^[A-Za-z]:[\\/]/.test(name) || name.charAt(0) === "\\" || name.charAt(0) === "/";
-      var sep = /[\\/]$/.test(fb.path) ? "" : "\\";
-      var target = absolute ? name : String(fb.path || "") + sep + name;
-      a.rememberDir(fb.path);
-      closeFileBrowser({ ok: true, path: target });
-      return;
-    }
-    var paths = fbSelectedPaths();
-    if (!paths.length) { fbSetHint("请先选择文件"); return; }
-    a.rememberDir(fb.path);
-    closeFileBrowser({ ok: true, paths: paths });
-  }
-  function fbGo() {
-    var raw = String($("fbPath").value || "").trim();
-    var a = lazyApi();
-    a.normalizePath(raw).then(function (r) {
-      if (!r || !r.ok || !r.exists) { fbSetHint((r && r.error) || "路径不存在"); return; }
-      var parent = fbParent(r.path);
-      fbLoad(r.isDir ? r.path : parent);
-      if (!r.isDir) setTimeout(function () { fb.selected[r.path] = true; renderFileList(); }, 150);
-    }).catch(function (e) { fbSetHint("定位失败：" + e); });
-  }
-  function bindFileBrowser() {
-    $("fbFilter").onchange = function () { fb.filterKey = this.value; fbLoad(fb.path || "."); };
-    $("fbGoBtn").onclick = fbGo;
-    $("fbPath").onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); fbGo(); } };
-    $("fbUpBtn").onclick = function () { if (fb.parent) fbLoad(fb.parent); };
-    $("fbOkBtn").onclick = fbConfirm;
-    $("fbCancelBtn").onclick = function () { closeFileBrowser({ ok: false }); };
-    $("fbCloseBtn").onclick = function () { closeFileBrowser({ ok: false }); };
-    $("fileBrowserDialog").addEventListener("cancel", function (e) {
-      e.preventDefault(); closeFileBrowser({ ok: false });
-    });
-  }
-  function fileBrowser(opts) {
-    var o = opts || {};
-    fb.mode = o.mode || "files";
-    fb.filterKey = o.filterKey || (fb.mode === "exe" ? "exe" : "any");
-    fb.multiple = fb.mode === "files" && !!o.multiple;
-    fb.defaultName = o.defaultName || "output.webm";
-    fb.selected = {}; fb.dirs = []; fb.files = []; fb.path = ""; fb.parent = "";
-    var dlg = $("fileBrowserDialog");
-    var titles = { files: "选择文件", folder: "选择文件夹", save: "保存文件", exe: "选择程序" };
-    $("fbTitle").textContent = titles[fb.mode] || "选择";
-    $("fbSaveRow").style.display = fb.mode === "save" ? "" : "none";
-    $("fbName").value = fb.defaultName;
-    $("fbFilter").innerHTML = "";
-    var a = lazyApi();
-    return a.browseConfig().then(function (cfg) {
-      fb.filters = (cfg && cfg.filters) || [];
-      fb.filters.forEach(function (item) {
-        var option = document.createElement("option");
-        option.value = item.key; option.textContent = item.label;
-        $("fbFilter").appendChild(option);
-      });
-      $("fbFilter").value = fb.filterKey;
-      return new Promise(function (resolve) {
-        fb.resolve = resolve;
-        if (dlg && !dlg.open) dlg.showModal();
-        fbLoad(o.startDir || (cfg && cfg.lastDir) || ".");
-        setTimeout(function () { try { $("fbPath").focus(); } catch (e) {} }, 0);
-      });
-    }).catch(function (e) { return { ok: false, error: String(e) }; });
-  }
   function pickFilesJS(filterKey, multiple) {
-    return fileBrowser({ mode: "files", filterKey: filterKey || "any", multiple: !!multiple })
-      .then(function (r) { return r && r.ok ? { ok: true, paths: r.paths || [] } : { ok: false, paths: [] }; });
+    var a = lazyApi();
+    return Promise.resolve(a.pickFiles(filterKey || "any", !!multiple)).then(function (r) {
+      var paths = (r && r.ok && Array.isArray(r.paths))
+        ? r.paths.filter(function (p) { return typeof p === "string" && p; })
+        : [];
+      return { ok: !!(r && r.ok) && paths.length > 0, paths: paths };
+    }).catch(function () { return { ok: false, paths: [] }; });
   }
   function pickFolderJS() {
-    return fileBrowser({ mode: "folder", filterKey: "any" })
-      .then(function (r) { return r && r.ok ? { ok: true, path: r.path || "" } : { ok: false, path: "" }; });
+    var a = lazyApi();
+    return Promise.resolve(a.pickFolder()).then(function (r) {
+      var path = (r && r.ok && typeof r.path === "string") ? r.path : "";
+      return { ok: !!path, path: path };
+    }).catch(function () { return { ok: false, path: "" }; });
   }
   function pickSaveJS(name, filterKey) {
-    return fileBrowser({ mode: "save", filterKey: filterKey || "output", defaultName: name || "output.webm" })
-      .then(function (r) { return r && r.ok ? { ok: true, path: r.path || "" } : { ok: false, path: "" }; });
+    var a = lazyApi();
+    var fallback = filterKey === "image" ? "out.png" : "output.webm";
+    var defaultName = String(name || fallback).trim().replace(/\.+$/, "") || fallback;
+    if (!/\.[^\\/.]+$/.test(defaultName)) defaultName += filterKey === "image" ? ".png" : ".webm";
+    return Promise.resolve(a.pickSaveFile(defaultName)).then(function (r) {
+      var path = (r && r.ok && typeof r.path === "string") ? r.path : "";
+      return { ok: !!path, path: path };
+    }).catch(function () { return { ok: false, path: "" }; });
   }
   function chooseLocationJS(kind) {
     var isProgram = kind === "program" || /-program$/.test(String(kind || ""));
-    return fileBrowser({ mode: isProgram ? "exe" : "folder", filterKey: isProgram ? "exe" : "any" })
-      .then(function (r) {
-        var paths = (r && r.paths) || [];
-        var path = (r && r.path) || (paths.length ? paths[0] : "");
-        return r && r.ok && path ? { ok: true, path: path } : { ok: false };
-      });
+    if (!isProgram) return pickFolderJS();
+    return pickFilesJS("exe", false).then(function (r) {
+      var path = r.ok && r.paths.length ? r.paths[0] : "";
+      return path ? { ok: true, path: path } : { ok: false };
+    });
   }
   function pickCliJS() {
     var a = lazyApi();
-    return fileBrowser({ mode: "exe", filterKey: "exe" }).then(function (r) {
-      var paths = (r && r.paths) || [];
-      var path = paths.length ? paths[0] : "";
-      if (!r || !r.ok || !path) return { ok: false, errors: ["未选择文件"] };
+    return pickFilesJS("exe", false).then(function (r) {
+      var path = r.ok && r.paths.length ? r.paths[0] : "";
+      if (!path) return { ok: false, errors: ["未选择文件"] };
       return a.pickCli(path);
     });
   }
-
 
   var VIDEO_FPS = 24;
   var VAE_CLIP_FRAMES = 17;
@@ -6040,7 +5879,6 @@
     }).catch(function () {});
     bindConfirmDialog();
     bindCloseConfirmDialog();
-    bindFileBrowser();
     bindQueue();
     bindMinQueue();
     bindSkills();

@@ -231,8 +231,9 @@ fn rfd_filter(filter_key: &str) -> (&'static str, Vec<&'static str>) {
     let extensions: Vec<&str> = body
         .split(';')
         .map(str::trim)
-        .filter(|ext| !ext.is_empty() && *ext != "*.*")
-        .map(|ext| ext.trim_start_matches('*'))
+        .filter(|ext| !ext.is_empty() && *ext != "*" && *ext != "*.*")
+        .map(|ext| ext.trim_start_matches('*').trim_start_matches('.'))
+        .filter(|ext| !ext.is_empty())
         .collect();
     (label, extensions)
 }
@@ -240,8 +241,10 @@ fn rfd_filter(filter_key: &str) -> (&'static str, Vec<&'static str>) {
 
 pub fn pick_files(filter_key: &str, multiple: bool) -> Value {
     let (name, extensions) = rfd_filter(filter_key);
-    let extensions_refs: Vec<&str> = extensions.iter().copied().collect();
-    let dialog = rfd::FileDialog::new().add_filter(name, &extensions_refs);
+    let mut dialog = rfd::FileDialog::new();
+    if !extensions.is_empty() {
+        dialog = dialog.add_filter(name, &extensions);
+    }
     let paths: Vec<String> = if multiple {
         dialog
             .pick_files()
@@ -268,31 +271,45 @@ pub fn pick_folder() -> Value {
 }
 
 
+fn save_filter_for_name(name: &str) -> (&'static str, Vec<&'static str>) {
+    let ext = Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    match ext.as_str() {
+        "json" => ("技能导出 (*.json)", vec!["json"]),
+        "png" | "jpg" | "jpeg" | "webp" => rfd_filter("image"),
+        _ => rfd_filter("output"),
+    }
+}
+
+
 pub fn pick_save_file(default_name: &str) -> Value {
-    let name = if default_name.is_empty() {
+    let raw = if default_name.trim().is_empty() {
         "output.webm"
     } else {
-        default_name
+        default_name.trim()
     };
-    let chosen = if name.is_empty() {
-        rfd::FileDialog::new()
-            .set_file_name(name)
-            .add_filter("视频", &["webm", "mkv"])
-            .save_file()
-    } else if name.to_lowercase().ends_with(".json") {
-        rfd::FileDialog::new()
-            .set_file_name(name)
-            .add_filter("技能导出 (*.json)", &["json"])
-            .add_filter("所有文件 (*.*)", &["*"])
-            .save_file()
-    } else {
-        rfd::FileDialog::new()
-            .set_file_name(name)
-            .add_filter("视频", &["webm", "mkv"])
-            .save_file()
-    };
-    let path = chosen.map(|p| path_string(&p)).unwrap_or_default();
-    json!({"ok": !path.is_empty(), "path": path})
+    let path = Path::new(raw);
+    let filename = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or("output.webm");
+    let (label, extensions) = save_filter_for_name(filename);
+    let mut dialog = rfd::FileDialog::new()
+        .set_file_name(filename)
+        .add_filter(label, &extensions)
+        .add_filter("所有文件 (*.*)", &["*"]);
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() && parent.is_dir() {
+            dialog = dialog.set_directory(parent);
+        }
+    }
+    let chosen = dialog.save_file();
+    let chosen_path = chosen.map(|p| path_string(&p)).unwrap_or_default();
+    json!({"ok": !chosen_path.is_empty(), "path": chosen_path})
 }
 
 #[cfg(test)]
@@ -308,6 +325,24 @@ mod tests {
         assert_eq!(filter_label("exe"), "可执行文件 (*.exe)");
         assert_eq!(filter_label("any"), "所有文件 (*.*)");
         assert_eq!(filter_label("unknown"), "所有文件 (*.*)");
+    }
+
+    #[test]
+    fn rfd_filter_uses_bare_extensions() {
+        assert_eq!(rfd_filter("image"), ("图片 (*.png;*.jpg;*.jpeg;*.webp)", vec!["png", "jpg", "jpeg", "webp"]));
+        assert_eq!(rfd_filter("video"), ("视频 (*.webm;*.mkv)", vec!["webm", "mkv"]));
+        assert_eq!(rfd_filter("exe"), ("可执行文件 (*.exe)", vec!["exe"]));
+        assert!(rfd_filter("any").1.is_empty());
+        assert!(rfd_filter("unknown").1.is_empty());
+    }
+
+    #[test]
+    fn save_filter_matches_default_name_extension() {
+        assert_eq!(save_filter_for_name("out.png"), ("图片 (*.png;*.jpg;*.jpeg;*.webp)", vec!["png", "jpg", "jpeg", "webp"]));
+        assert_eq!(save_filter_for_name("out.WEBP"), ("图片 (*.png;*.jpg;*.jpeg;*.webp)", vec!["png", "jpg", "jpeg", "webp"]));
+        assert_eq!(save_filter_for_name("output.webm"), ("视频 (*.webm;*.mkv)", vec!["webm", "mkv"]));
+        assert_eq!(save_filter_for_name("my.skill.json"), ("技能导出 (*.json)", vec!["json"]));
+        assert_eq!(save_filter_for_name("no-ext"), ("视频 (*.webm;*.mkv)", vec!["webm", "mkv"]));
     }
 
     #[test]

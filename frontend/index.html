@@ -69,9 +69,6 @@
         <button class="nav-item min-skills" id="minSkillsBtn" type="button" aria-label="技能配方" title="技能配方：套用成熟参数（极简轻量列表）">
           <span class="nav-ico" aria-hidden="true">✦</span><span class="nav-label">技能配方</span>
         </button>
-        <button class="nav-item min-settings" type="button" data-nav-go="settings">
-          <span class="nav-ico" aria-hidden="true">⚙</span><span class="nav-label">环境与设置</span>
-        </button>
         <button class="nav-item min-upgrade" id="minAllTasksBtn" type="button">
           <span class="nav-ico" aria-hidden="true">⌘</span><span class="nav-label">全部功能 · 工作台 →</span>
         </button>
@@ -1136,24 +1133,6 @@
     <button id="closeCancelBtn" class="cf-btn" type="button">取消</button>
     <button id="closeTrayBtn" class="cf-btn primary" type="button">最小化到托盘</button>
     <button id="closeQuitBtn" class="cf-btn danger" type="button">退出并关闭</button>
-  </div>
-</dialog>
-<dialog id="fileBrowserDialog" aria-labelledby="fbTitle">
-  <div class="dlg-head"><b id="fbTitle">选择文件</b><button id="fbCloseBtn" class="mini dlg-close" type="button" title="关闭" aria-label="关闭文件浏览器">×</button></div>
-  <div class="dlg-body fb-body">
-    <div class="row">
-      <input id="fbPath" class="grow" type="text" placeholder="输入完整路径后回车或点「定位」" aria-label="路径">
-      <button id="fbGoBtn" class="mini" type="button">定位</button>
-      <button id="fbUpBtn" class="mini" type="button">上一级</button>
-    </div>
-    <div id="fbHint" class="hint" role="status"></div>
-    <div class="row"><select id="fbFilter" style="width:auto" title="类型过滤"></select></div>
-    <div id="fbList" class="fb-list" role="listbox" aria-label="文件与目录"></div>
-    <div class="fb-foot-name" id="fbSaveRow" style="display:none"><label for="fbName">文件名</label><input id="fbName" type="text" value="output.webm"></div>
-  </div>
-  <div class="dlg-foot">
-    <button id="fbCancelBtn" type="button">取消</button>
-    <button id="fbOkBtn" class="primary" type="button">确认</button>
   </div>
 </dialog>
 <div id="toast" role="status" aria-live="polite"></div>
