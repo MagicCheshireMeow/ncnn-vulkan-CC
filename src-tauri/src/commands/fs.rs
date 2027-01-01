@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
+use tauri::WebviewWindow;
 
 use crate::constants::{app_dir, config_path};
 use crate::engine::Engine;
@@ -239,12 +240,20 @@ fn rfd_filter(filter_key: &str) -> (&'static str, Vec<&'static str>) {
 }
 
 
-pub fn pick_files(filter_key: &str, multiple: bool) -> Value {
+fn with_parent(dialog: rfd::FileDialog, parent: Option<&WebviewWindow>) -> rfd::FileDialog {
+    match parent {
+        Some(parent) => dialog.set_parent(parent),
+        None => dialog,
+    }
+}
+
+pub fn pick_files(filter_key: &str, multiple: bool, parent: Option<&WebviewWindow>) -> Value {
     let (name, extensions) = rfd_filter(filter_key);
     let mut dialog = rfd::FileDialog::new();
     if !extensions.is_empty() {
         dialog = dialog.add_filter(name, &extensions);
     }
+    let dialog = with_parent(dialog, parent);
     let paths: Vec<String> = if multiple {
         dialog
             .pick_files()
@@ -262,8 +271,8 @@ pub fn pick_files(filter_key: &str, multiple: bool) -> Value {
 }
 
 
-pub fn pick_folder() -> Value {
-    let path = rfd::FileDialog::new()
+pub fn pick_folder(parent: Option<&WebviewWindow>) -> Value {
+    let path = with_parent(rfd::FileDialog::new(), parent)
         .pick_folder()
         .map(|p| path_string(&p))
         .unwrap_or_default();
@@ -285,7 +294,7 @@ fn save_filter_for_name(name: &str) -> (&'static str, Vec<&'static str>) {
 }
 
 
-pub fn pick_save_file(default_name: &str) -> Value {
+pub fn pick_save_file(default_name: &str, parent: Option<&WebviewWindow>) -> Value {
     let raw = if default_name.trim().is_empty() {
         "output.webm"
     } else {
@@ -307,7 +316,7 @@ pub fn pick_save_file(default_name: &str) -> Value {
             dialog = dialog.set_directory(parent);
         }
     }
-    let chosen = dialog.save_file();
+    let chosen = with_parent(dialog, parent).save_file();
     let chosen_path = chosen.map(|p| path_string(&p)).unwrap_or_default();
     json!({"ok": !chosen_path.is_empty(), "path": chosen_path})
 }

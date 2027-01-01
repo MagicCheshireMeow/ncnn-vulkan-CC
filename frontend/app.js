@@ -536,19 +536,27 @@
       var st = String(task.status || "");
       return st === "running" || st === "queued";
     }).length;
-    var manualCount = queuedTasks.filter(function (task) {
-      var st = String(task.status || "");
-      return st === "paused" || st === "stopped";
+    var pausedCount = queuedTasks.filter(function (task) {
+      return String(task.status || "") === "paused";
+    }).length;
+    var stoppedCount = queuedTasks.filter(function (task) {
+      return String(task.status || "") === "stopped";
     }).length;
     var bodyText = "";
     if (autoCount > 0) {
       bodyText = "队列已保存，下次启动将自动恢复 " + autoCount + " 个运行中或排队中的任务并继续。";
-      if (manualCount > 0) bodyText += "另有 " + manualCount + " 个暂停或停止的任务不会自动开始，需手动操作。";
-    } else if (manualCount > 0) {
-      bodyText = "队列已保存；" + manualCount + " 个暂停或停止的任务不会自动开始，需手动操作。";
-    } else {
-      bodyText = "当前没有需要自动恢复的队列任务。";
+      if (pausedCount > 0) bodyText += "另有 " + pausedCount + " 个暂停跳过的任务会在这些任务之后自动执行。";
+    } else if (pausedCount > 0) {
+      bodyText = "队列已保存，下次启动将自动执行 " + pausedCount + " 个暂停跳过的任务。";
     }
+    if (stoppedCount > 0) {
+      if (bodyText) {
+        bodyText += "另有 " + stoppedCount + " 个已停止的任务不会自动开始，需手动操作。";
+      } else {
+        bodyText = "队列已保存；" + stoppedCount + " 个已停止的任务不会自动开始，需手动操作。";
+      }
+    }
+    if (!bodyText) bodyText = "当前没有需要自动恢复的队列任务。";
     bodyText += closeConfirmTrayOk
       ? "选择「最小化到托盘」可让任务在后台继续运行。"
       : "托盘图标未就绪，关闭将直接退出程序。";
@@ -627,11 +635,16 @@
   }
   function pickSaveJS(name, filterKey) {
     var a = lazyApi();
-    var fallback = filterKey === "image" ? "out.png" : "output.webm";
+    var isImage = filterKey === "image";
+    var fallback = isImage ? "out.png" : "output.webm";
     var defaultName = String(name || fallback).trim().replace(/\.+$/, "") || fallback;
-    if (!/\.[^\\/.]+$/.test(defaultName)) defaultName += filterKey === "image" ? ".png" : ".webm";
+    if (/[\\/]$/.test(defaultName)) defaultName += fallback;
+    if (!/\.[^\\/.]+$/.test(defaultName)) defaultName += isImage ? ".png" : ".webm";
+    var extMatch = /(\.[^\\/.]+)$/.exec(defaultName);
+    var expectExt = extMatch ? extMatch[1] : (isImage ? ".png" : ".webm");
     return Promise.resolve(a.pickSaveFile(defaultName)).then(function (r) {
       var path = (r && r.ok && typeof r.path === "string") ? r.path : "";
+      if (path && !/\.[^\\/.]+$/.test(path)) path += expectExt;
       return { ok: !!path, path: path };
     }).catch(function () { return { ok: false, path: "" }; });
   }
@@ -1179,10 +1192,21 @@
     });
   }
 
-  function pickInto(arr, index, filterKey, multiple) {
+  function pickInto(arr, index, filterKey, multiple, maxCount) {
     pickFilesJS(filterKey, multiple).then(function (r) {
       if (!r.ok || !r.paths || !r.paths.length) return;
-      if (index === -1) arr.push.apply(arr, r.paths); else arr[index] = r.paths[0];
+      if (index === -1) {
+        var paths = r.paths.slice();
+        var limit = Number(maxCount || 0);
+        if (limit > 0 && paths.length > Math.max(0, limit - arr.length)) {
+          var label = filterKey === "image" ? "图片参考" : (filterKey === "video" ? "视频参考" : "音频参考");
+          toast(label + "最多 " + limit + (filterKey === "image" ? " 张" : " 个"));
+          paths = paths.slice(0, Math.max(0, limit - arr.length));
+        }
+        if (paths.length) arr.push.apply(arr, paths);
+      } else {
+        arr[index] = r.paths[0];
+      }
       normalize(); renderAll();
     });
   }
@@ -1574,8 +1598,10 @@
     $("imgAddRefsBtn").onclick = function () {
       pickFilesJS("image", true).then(function (r) {
         if (r.ok && r.paths && r.paths.length) {
-          r.paths.forEach(function (p) { if (imageState.images.length < 10) imageState.images.push(p); });
-          if (r.paths.length + imageState.images.length > 10) toast("参考图最多 10 张，已截断");
+          var room = Math.max(0, 10 - imageState.images.length);
+          var truncated = r.paths.length > room;
+          r.paths.slice(0, room).forEach(function (p) { imageState.images.push(p); });
+          if (truncated) toast("参考图最多 10 张，已截断");
           renderImageRefs(); schedulePreview();
         }
       });
@@ -1818,7 +1844,7 @@
     var defs = {
       queued: [["up", "↑", "上移"], ["down", "↓", "下移"], ["pause", "暂停", "暂停（跳到最后执行）"],
                ["stop", "停止", "停止（需手动开始）"], ["delete", "删除", "删除任务"]],
-      paused: [["resume", "开始", "手动开始"], ["stop", "停止", "停止（需手动开始）"], ["delete", "删除", "删除任务"]],
+      paused: [["resume", "开始", "优先开始（否则会在队尾自动执行）"], ["stop", "停止", "停止（需手动开始）"], ["delete", "删除", "删除任务"]],
       stopped: [["resume", "开始", "手动开始"], ["delete", "删除", "删除任务"]],
       succeeded: [["delete", "删除", "清理历史"]],
 
@@ -5933,9 +5959,9 @@
 
     $("addPromptBtn").onclick = function () { state.prompts.push(""); normalize(); renderAll(); };
     $("addKeyframeBtn").onclick = function () { pickInto(state.keyframes, -1, "image", true); };
-    $("addRefImageBtn").onclick = function () { pickInto(state.refImages, -1, "image", true); };
-    $("addRefVideoBtn").onclick = function () { pickInto(state.refVideos, -1, "video", true); };
-    $("addRefAudioBtn").onclick = function () { pickInto(state.refAudios, -1, "audio", true); };
+    $("addRefImageBtn").onclick = function () { pickInto(state.refImages, -1, "image", true, 9); };
+    $("addRefVideoBtn").onclick = function () { pickInto(state.refVideos, -1, "video", true, 3); };
+    $("addRefAudioBtn").onclick = function () { pickInto(state.refAudios, -1, "audio", true, 3); };
     $("addLoraBtn").onclick = function () { state.loras.push({ path: "", scale: "1" }); renderAll(); };
     if ($("loraQuickRefreshBtn")) $("loraQuickRefreshBtn").onclick = function () { refreshLoraScan(true); };
     if ($("loraQuick")) $("loraQuick").onchange = function () {

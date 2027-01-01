@@ -50,18 +50,18 @@ pub fn remember_dir(path: String, state: State<'_, AppState>) -> Value {
 }
 
 #[tauri::command(rename = "pickFiles")]
-pub fn pick_files(filter_key: String, multiple: bool, _state: State<'_, AppState>) -> Value {
-    fs::pick_files(&filter_key, multiple)
+pub fn pick_files(filter_key: String, multiple: bool, window: tauri::WebviewWindow, _state: State<'_, AppState>) -> Value {
+    fs::pick_files(&filter_key, multiple, Some(&window))
 }
 
 #[tauri::command(rename = "pickFolder")]
-pub fn pick_folder(_state: State<'_, AppState>) -> Value {
-    fs::pick_folder()
+pub fn pick_folder(window: tauri::WebviewWindow, _state: State<'_, AppState>) -> Value {
+    fs::pick_folder(Some(&window))
 }
 
 #[tauri::command(rename = "pickSaveFile")]
-pub fn pick_save_file(default_name: String, _state: State<'_, AppState>) -> Value {
-    fs::pick_save_file(&default_name)
+pub fn pick_save_file(default_name: String, window: tauri::WebviewWindow, _state: State<'_, AppState>) -> Value {
+    fs::pick_save_file(&default_name, Some(&window))
 }
 
 
