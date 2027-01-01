@@ -454,7 +454,17 @@ pub fn on_window_state(
 }
 
 #[tauri::command(rename = "hideToTray")]
-pub fn hide_to_tray(window: WebviewWindow, _state: State<'_, AppState>) -> Value {
+pub fn hide_to_tray(window: WebviewWindow, state: State<'_, AppState>) -> Value {
+    if !state
+        .tray_available
+        .load(std::sync::atomic::Ordering::SeqCst)
+    {
+        crate::diagnostics::log("tray:hide_to_tray rejected tray_unavailable".to_string());
+        return json!({
+            "ok": false,
+            "errors": ["托盘图标未就绪，已取消最小化到托盘"]
+        });
+    }
     let hide_result = window.hide();
     crate::tray::force_hide_window(&window);
     match hide_result {

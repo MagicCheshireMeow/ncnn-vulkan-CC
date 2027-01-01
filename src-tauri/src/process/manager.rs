@@ -367,6 +367,20 @@ impl PathProxy {
 }
 
 
+#[derive(Debug, Clone)]
+struct ProcessOutcome {
+    seq: u64,
+    code: i32,
+    elapsed: f64,
+    stopped: bool,
+}
+
+impl ProcessOutcome {
+    fn to_value(&self) -> Value {
+        json!({"code": self.code, "elapsed": self.elapsed})
+    }
+}
+
 #[derive(Debug, Default)]
 struct ProcessState {
 
@@ -375,6 +389,14 @@ struct ProcessState {
     logs: VecDeque<(String, String)>,
 
     result: Option<ProcessResult>,
+
+    pending_results: VecDeque<ProcessOutcome>,
+
+    latest_outcome: Option<ProcessOutcome>,
+
+    next_seq: u64,
+
+    stop_requested: bool,
 
     start_time: Option<Instant>,
 
@@ -486,6 +508,7 @@ impl ProcessManager {
             if let Ok(mut guard) = self.state.lock() {
                 guard.child = Some(child);
                 guard.result = None;
+                guard.stop_requested = false;
                 guard.start_time = Some(Instant::now());
                 guard.path_proxy = proxy;
             }
@@ -524,7 +547,7 @@ impl ProcessManager {
             let _ = out_thread.join();
             let _ = err_thread.join();
 
-            let (code, elapsed) = {
+            let (code, elapsed, stopped) = {
                 let mut guard = join_state.lock().expect("进程状态锁被污染");
                 let code = guard
                     .child
@@ -536,27 +559,48 @@ impl ProcessManager {
                     .start_time
                     .map(|start| start.elapsed().as_secs_f64())
                     .unwrap_or(0.0);
+                let stopped = guard.stop_requested;
+                guard.stop_requested = false;
+                let rounded = round2(elapsed);
                 let result = ProcessResult {
                     code,
-                    elapsed: round2(elapsed),
+                    elapsed: rounded,
                 };
                 guard.result = Some(result);
-
-
                 guard.child = None;
-                (code, elapsed)
+                guard.next_seq += 1;
+                let outcome = ProcessOutcome {
+                    seq: guard.next_seq,
+                    code,
+                    elapsed: rounded,
+                    stopped,
+                };
+                guard.pending_results.push_back(outcome.clone());
+                guard.latest_outcome = Some(outcome);
+                let status_line = format!(
+                    "[完成] 退出码 {}，耗时 {:.1} 秒",
+                    code, elapsed
+                );
+                guard.logs.push_back(("s".to_string(), status_line));
+                if let Some(mut active) = guard.path_proxy.take() {
+                    for note in active.finalize(code == 0) {
+                        guard.logs.push_back(("i".to_string(), note));
+                    }
+                }
+                (code, elapsed, stopped)
             };
-            let status_line = format!(
-                "[完成] 退出码 {}，耗时 {:.1} 秒",
-                code, elapsed
-            );
-            Self::push_log(&join_state, "s", &status_line);
             if let Some(sender) = join_sender {
                 let _ = sender.put(
                     "process_state",
-                    json!({"status": "finished", "code": code, "elapsed": round2(elapsed)}),
+                    json!({
+                        "status": "finished",
+                        "code": code,
+                        "elapsed": round2(elapsed),
+                        "stopped": stopped
+                    }),
                 );
             }
+            crate::queue::driver::notify();
         });
 
         json!({"ok": true, "command": preview.to_string(), "warnings": warnings})
@@ -577,6 +621,7 @@ impl ProcessManager {
                 return json!({"ok": false, "errors": ["当前没有正在运行的任务"]});
             }
             let pid = guard.child.as_ref().map(|child| child.id()).unwrap_or(0);
+            guard.stop_requested = true;
             #[cfg(windows)]
             {
 
@@ -621,19 +666,27 @@ impl ProcessManager {
     pub fn poll_logs(&self) -> Value {
         let mut guard = match self.state.lock() {
             Ok(guard) => guard,
-            Err(_) => return json!({"ok": false, "lines": [], "running": false, "result": null}),
+            Err(_) => return json!({"ok": false, "lines": [], "running": false, "result": null, "results": []}),
         };
-        let completed = guard.result.take();
-        let result = completed.as_ref().map(|item| item.to_value());
-
-
-        if let Some(item) = &completed {
-            if let Some(mut active) = guard.path_proxy.take() {
-                for note in active.finalize(item.code == 0) {
-                    guard.logs.push_back(("i".to_string(), note));
+        let mut outcomes: Vec<ProcessOutcome> = guard.pending_results.drain(..).collect();
+        let legacy = guard.result.take();
+        if outcomes.is_empty() {
+            if let Some(item) = &legacy {
+                if let Some(mut active) = guard.path_proxy.take() {
+                    for note in active.finalize(item.code == 0) {
+                        guard.logs.push_back(("i".to_string(), note));
+                    }
                 }
+                outcomes.push(ProcessOutcome {
+                    seq: guard.next_seq,
+                    code: item.code,
+                    elapsed: item.elapsed,
+                    stopped: false,
+                });
             }
         }
+        let results: Vec<Value> = outcomes.iter().map(ProcessOutcome::to_value).collect();
+        let result = results.last().cloned().unwrap_or(Value::Null);
         let mut lines: Vec<Value> = Vec::new();
         while let Some((level, text)) = guard.logs.pop_front() {
             lines.push(json!([level, text]));
@@ -644,7 +697,17 @@ impl ProcessManager {
             .is_some_and(|child| child.try_wait().ok().flatten().is_none());
 
 
-        json!({"ok": true, "lines": lines, "running": running, "result": result})
+        json!({"ok": true, "lines": lines, "running": running, "result": result, "results": results})
+    }
+
+
+    pub fn latest_outcome(&self) -> Option<(u64, i32, f64, bool)> {
+        self.state.lock().ok().and_then(|guard| {
+            guard
+                .latest_outcome
+                .as_ref()
+                .map(|item| (item.seq, item.code, item.elapsed, item.stopped))
+        })
     }
 
 

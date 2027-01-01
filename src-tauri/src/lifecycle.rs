@@ -152,6 +152,7 @@ pub fn emit_close_confirm(state: &AppState) {
     let _ = state.bus.emit_ui_command(UiCommandPayload {
         cmd: UiCommand::CloseConfirm,
         token,
+        tray_available: Some(state.tray_available.load(Ordering::SeqCst)),
     });
 }
 
@@ -178,6 +179,7 @@ pub fn on_exit_requested(app: &AppHandle, api: &ExitRequestApi, state: &AppState
     let _ = state.bus.emit_ui_command(UiCommandPayload {
         cmd: UiCommand::CloseConfirm,
         token,
+        tray_available: Some(state.tray_available.load(Ordering::SeqCst)),
     });
     let _ = app;
 }
@@ -251,6 +253,7 @@ pub fn confirm_close_cancel(token: String, state: State<'_, AppState>) -> serde_
         let _ = state.bus.emit_ui_command(UiCommandPayload {
             cmd: UiCommand::DismissConfirm,
             token: token.clone(),
+            tray_available: None,
         });
         json!({"ok": true})
     } else {

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use tauri::{Manager, State};
+use tauri::State;
 
 use crate::config::store::ConfigStore;
 use crate::engine::{engine_key, Engine};
@@ -347,11 +347,10 @@ pub fn list_native_vulkan_devices() -> Value {
 }
 
 
-#[tauri::command(rename = "runCommand")]
-pub fn run_command(cfg: Value, state: State<'_, AppState>) -> Value {
+pub(crate) fn run_cfg(state: &AppState, cfg: &Value) -> Value {
     let engine = cfg.get("engine").and_then(Value::as_str).unwrap_or("video");
     let key = engine_key(engine);
-    let (exe, cwd) = resolve_exe_and_cwd(state.inner(), key);
+    let (exe, cwd) = resolve_exe_and_cwd(state, key);
     log_cli(
         "runCommand",
         key,
@@ -360,7 +359,7 @@ pub fn run_command(cfg: Value, state: State<'_, AppState>) -> Value {
         &cwd,
     );
     let e = Engine::from_key(key);
-    let built = crate::commands::build::build_command(e, &cfg, &exe);
+    let built = crate::commands::build::build_command(e, cfg, &exe);
     if !built.errors.is_empty() {
         return json!({"ok": false, "errors": built.errors});
     }
@@ -380,6 +379,12 @@ pub fn run_command(cfg: Value, state: State<'_, AppState>) -> Value {
 }
 
 
+#[tauri::command(rename = "runCommand")]
+pub fn run_command(cfg: Value, state: State<'_, AppState>) -> Value {
+    run_cfg(state.inner(), &cfg)
+}
+
+
 #[tauri::command(rename = "stopProcess")]
 pub fn stop_process(state: State<'_, AppState>) -> Value {
     let result = state.process.stop();
@@ -392,12 +397,42 @@ pub fn stop_process(state: State<'_, AppState>) -> Value {
 
 #[tauri::command(rename = "pollLogs")]
 pub fn poll_logs(state: State<'_, AppState>) -> Value {
-    let result = state.process.poll_logs();
+    if let Ok(mut heartbeat) = state.ui_heartbeat.lock() {
+        *heartbeat = std::time::Instant::now();
+    }
+    let mut result = state.process.poll_logs();
 
     if result.get("running").and_then(Value::as_bool) == Some(false)
         && state.close_guard.is_busy()
     {
         state.close_guard.set_process_busy(false);
+    }
+    if let Some(object) = result.as_object_mut() {
+        let controller = if state
+            .queue_driver_active
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            "backend"
+        } else {
+            "frontend"
+        };
+        object.insert("queueController".to_string(), json!(controller));
+        let active = match state.queue.running_info() {
+            Some((id, engine)) => json!({"id": id, "engine": engine}),
+            None => Value::Null,
+        };
+        object.insert("queueActive".to_string(), active);
+        let outcome = state
+            .queue_last_result
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take())
+            .unwrap_or(Value::Null);
+        object.insert("queueOutcome".to_string(), outcome);
+        object.insert(
+            "trayAvailable".to_string(),
+            json!(state.tray_available.load(std::sync::atomic::Ordering::SeqCst)),
+        );
     }
     result
 }
@@ -472,20 +507,16 @@ pub fn poll_update_events(state: State<'_, AppState>) -> Value {
 
 #[tauri::command(rename = "requestClose")]
 pub fn request_close(app: tauri::AppHandle, state: State<'_, AppState>) -> Value {
-
-    if state.close_guard.is_busy() {
-        state.close_guard.expire_stale();
-        let token = uuid::Uuid::new_v4().to_string();
-        state.close_guard.begin_confirm(token.clone());
-        let _ = state.bus.emit_ui_command(crate::events::UiCommandPayload {
-            cmd: crate::events::UiCommand::CloseConfirm,
-            token,
-        });
-        json!({"ok": true, "deferred": true})
-    } else {
-        let _ = app.get_webview_window("main").map(|w| w.destroy());
-        json!({"ok": true, "deferred": false})
-    }
+    state.close_guard.expire_stale();
+    let token = uuid::Uuid::new_v4().to_string();
+    state.close_guard.begin_confirm(token.clone());
+    crate::tray::show_main_window(&app);
+    let _ = state.bus.emit_ui_command(crate::events::UiCommandPayload {
+        cmd: crate::events::UiCommand::CloseConfirm,
+        token,
+        tray_available: Some(state.tray_available.load(std::sync::atomic::Ordering::SeqCst)),
+    });
+    json!({"ok": true, "deferred": true})
 }
 
 

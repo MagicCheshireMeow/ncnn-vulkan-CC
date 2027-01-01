@@ -520,20 +520,43 @@
 
 
   var closeConfirmToken = "";
-  function openCloseConfirm(token) {
+  var closeConfirmTrayOk = true;
+  function openCloseConfirm(token, trayOkFlag) {
     var dlg = $("closeConfirmDialog");
     if (!dlg) return;
     closeConfirmToken = String(token || "");
+    closeConfirmTrayOk = trayOkFlag !== false;
+    var trayBtn = $("closeTrayBtn");
+    if (trayBtn) {
+      trayBtn.hidden = !closeConfirmTrayOk;
+      trayBtn.disabled = !closeConfirmTrayOk;
+    }
     var queuedTasks = (lastQueueList && Array.isArray(lastQueueList.tasks)) ? lastQueueList.tasks : [];
-    var unfinished = queuedTasks.filter(function (task) {
-      return ["succeeded", "failed"].indexOf(String(task.status || "")) < 0;
+    var autoCount = queuedTasks.filter(function (task) {
+      var st = String(task.status || "");
+      return st === "running" || st === "queued";
     }).length;
+    var manualCount = queuedTasks.filter(function (task) {
+      var st = String(task.status || "");
+      return st === "paused" || st === "stopped";
+    }).length;
+    var bodyText = "";
+    if (autoCount > 0) {
+      bodyText = "队列已保存，下次启动将自动恢复 " + autoCount + " 个运行中或排队中的任务并继续。";
+      if (manualCount > 0) bodyText += "另有 " + manualCount + " 个暂停或停止的任务不会自动开始，需手动操作。";
+    } else if (manualCount > 0) {
+      bodyText = "队列已保存；" + manualCount + " 个暂停或停止的任务不会自动开始，需手动操作。";
+    } else {
+      bodyText = "当前没有需要自动恢复的队列任务。";
+    }
+    bodyText += closeConfirmTrayOk
+      ? "选择「最小化到托盘」可让任务在后台继续运行。"
+      : "托盘图标未就绪，关闭将直接退出程序。";
     var body = $("closeConfirmBody");
-    if (body) body.textContent = unfinished > 0
-      ? ("队列已保存，下次启动将自动恢复 " + unfinished + " 个任务并继续。选择「最小化到托盘」可让任务在后台继续运行。")
-      : "关闭后将中断正在运行和排队中的任务。选择「最小化到托盘」可让任务在后台继续运行。";
+    if (body) body.textContent = bodyText;
     if (!dlg.open) dlg.showModal();
-    setTimeout(function () { try { $("closeTrayBtn").focus(); } catch (e) {  } }, 0);
+    var focusId = closeConfirmTrayOk ? "closeTrayBtn" : "closeCancelBtn";
+    setTimeout(function () { try { $(focusId).focus(); } catch (e) {  } }, 0);
   }
   function cancelCloseConfirm() {
     var token = closeConfirmToken;
@@ -546,6 +569,7 @@
     }
   }
   function trayFromCloseConfirm() {
+    if (!closeConfirmTrayOk) { toast("托盘图标未就绪，无法最小化到托盘"); return; }
     var token = closeConfirmToken;
     closeConfirmToken = "";
     var dlg = $("closeConfirmDialog");
@@ -989,6 +1013,10 @@
   var skills = [];
   var skillsDir = "";
   var queueRowsKey = "";
+  var queueRunningKey = "";
+  var queueBackendDriven = false;
+  var trayAvailable = true;
+  var lastQueueRefreshAt = 0;
   var restoreDispatchDone = false;
   var engLast = { video: null, image: null };
 
@@ -1932,13 +1960,19 @@
 
     var runArea = $("queueRunning");
     if (runArea) {
-      if (runningTask) {
-        runArea.innerHTML = '<div class="q-running-head">当前运行中</div>'
-          + '<div class="q-running-line"><b>' + esc(runningTask.displayName || "任务")
-          + '</b><span class="q-state q-running">运行中</span></div>';
-      } else {
-        runArea.innerHTML = '<div class="q-running-head">当前运行中</div>'
-          + '<div class="q-running-empty" id="queueRunningEmpty">当前没有运行中的队列任务。</div>';
+      var runKey = runningTask
+        ? ("run|" + String(runningTask.id || "") + "|" + String(runningTask.displayName || "任务"))
+        : "empty";
+      if (runKey !== queueRunningKey) {
+        queueRunningKey = runKey;
+        if (runningTask) {
+          runArea.innerHTML = '<div class="q-running-head">当前运行中</div>'
+            + '<div class="q-running-line"><b>' + esc(runningTask.displayName || "任务")
+            + '</b><span class="q-state q-running">运行中</span></div>';
+        } else {
+          runArea.innerHTML = '<div class="q-running-head">当前运行中</div>'
+            + '<div class="q-running-empty" id="queueRunningEmpty">当前没有运行中的队列任务。</div>';
+        }
       }
     }
 
@@ -2014,14 +2048,32 @@
 
   function refreshQueue() {
     var a = lazyApi();
+    lastQueueRefreshAt = Date.now();
     return a.queueList().then(function (r) {
       var list = (r && r.ok) ? r : null;
+      if (list && Object.prototype.hasOwnProperty.call(list, "controller")) {
+        queueBackendDriven = list.controller === "backend";
+      }
+      if (list && typeof list.trayAvailable === "boolean") trayAvailable = list.trayAvailable;
       lastQueueList = list;
       renderQueue(list);
       syncEngineDots(list);
       renderWorksAndStage();
       return list;
     }).catch(function () { return null; });
+  }
+
+  function queuePanelVisible() {
+    var qd = $("queueDialog"), mq = $("minQueueDialog");
+    return !!((qd && qd.open) || (mq && mq.open) || appPage === "queue");
+  }
+
+  function maybeRefreshQueue(force) {
+    if (force) { refreshQueue(); return; }
+    var now = Date.now();
+    var interval = queuePanelVisible() ? 150 : 1000;
+    if (now - lastQueueRefreshAt < interval) return;
+    refreshQueue();
   }
 
   function queueAct(action, id) {
@@ -2061,7 +2113,7 @@
           + " engine=" + String(source.engine || "video"));
         refreshQueue();
 
-        if (!running && !activeTaskId) dispatchIfIdle(null);
+        if (!queueBackendDriven && !running && !activeTaskId) dispatchIfIdle(null);
       }).catch(function (error) { toast("重试异常：" + String(error)); });
       return;
     }
@@ -2077,7 +2129,7 @@
       uiLog("queue:action action=" + action + " id=" + id);
       refreshQueue();
 
-      if (action === "resume" && !running && r && r.ok) dispatchIfIdle(null);
+      if (!queueBackendDriven && action === "resume" && !running && r && r.ok) dispatchIfIdle(null);
     }).catch(function (error) { toast("队列操作异常：" + String(error)); });
   }
 
@@ -2213,6 +2265,10 @@
     a.queueList().then(function (list) {
       if (!list || !list.ok) return;
       restoreDispatchDone = true;
+      if (Object.prototype.hasOwnProperty.call(list, "controller")) {
+        queueBackendDriven = list.controller === "backend";
+      }
+      if (typeof list.trayAvailable === "boolean") trayAvailable = list.trayAvailable;
       lastQueueList = list;
       renderQueue(list);
       var notice = Number(list.resumeNotice || 0);
@@ -2222,13 +2278,14 @@
       var hasQueued = (list.tasks || []).some(function (task) {
         return String(task.status || "") === "queued";
       });
-      if (hasQueued && !running) dispatchIfIdle(null);
+      if (!queueBackendDriven && hasQueued && !running) dispatchIfIdle(null);
     }).catch(function () {});
   }
 
 
   var dispatchBusy = false;
   function dispatchIfIdle(result) {
+    if (queueBackendDriven) return Promise.resolve(null);
     if (dispatchBusy) return Promise.resolve(null);
     dispatchBusy = true;
     function release(value) { dispatchBusy = false; return value; }
@@ -3273,7 +3330,7 @@
         } else if (ev.kind === "toast" && p.message) {
           toast(p.message);
         } else if (ev.kind === "ui_command" && p.cmd === "close_confirm") {
-          openCloseConfirm(p.token);
+          openCloseConfirm(p.token, p.tray_available !== false);
         } else if (ev.kind === "ui_command" && p.cmd === "dismiss_confirm") {
           dismissConfirm(p.token);
         } else if (ev.kind === "window_transparency") {
@@ -5899,7 +5956,7 @@
 
     $("winMinBtn").onclick = function () { a.winMinimize(); };
     $("winMaxBtn").onclick = function () { a.winToggleMaximize(); };
-    $("winCloseBtn").onclick = function () { openCloseConfirm(""); };
+    $("winCloseBtn").onclick = function () { openCloseConfirm("", trayAvailable); };
     a.winState().then(function (s) { if (s && s.ok) applyWindowState(s); }).catch(function () {});
     a.getAppInfo().then(function (info) {
       if (!info || !info.ok) return;
@@ -6298,9 +6355,11 @@
     setInterval(function () {
       var aa = api(); if (!aa) return;
       aa.pollLogs().then(function (r) {
-
-
-        if (r && r.running === true) rpEnsureVisible();
+        if (!r) return;
+        if (r.running === true) rpEnsureVisible();
+        if (typeof r.trayAvailable === "boolean") trayAvailable = r.trayAvailable;
+        var hasQueueMeta = Object.prototype.hasOwnProperty.call(r, "queueController");
+        if (hasQueueMeta) queueBackendDriven = r.queueController === "backend";
         if (r.lines && r.lines.length) {
           var box = $("logArea");
           var wsBoxes = [$("wsLogArea"), $("imgWsLogArea")].filter(function (el) { return !!el; });
@@ -6326,24 +6385,69 @@
           var lc = $("ctxLogCount"); if (lc) lc.textContent = String(box.childNodes.length);
           rpPushLines(r.lines);
         }
-        if (r.result) {
+        var results = (Array.isArray(r.results)) ? r.results : (r.result ? [r.result] : []);
+        if (queueBackendDriven) {
+          if (r.queueOutcome) {
+            var qo = r.queueOutcome;
+            recordEngineResult(String(qo.engine || "video"), { code: Number(qo.code) }, String(qo.reason || ""));
+          }
+          var lastResult = results.length ? results[results.length - 1] : null;
           var finishedEngine = activeTaskEngine || rpEngine;
-          var fromQueue = !!activeTaskId;
-          running = false; syncButtons();
-          $("statusText").textContent = "结束 · 退出码 " + r.result.code + " · 耗时 " + r.result.elapsed + " s";
-          toast("执行结束：退出码 " + r.result.code + "，耗时 " + r.result.elapsed + " 秒");
-          rpFinish(r.result);
-          updatePreview();
-          if (!fromQueue) {
-
-            var idleReason = stopRequested ? "stopped" : (Number(r.result.code) === 0 ? "success" : "failed");
-            recordEngineResult(finishedEngine, r.result, idleReason);
+          if (lastResult) {
+            $("statusText").textContent = "结束 · 退出码 " + lastResult.code + " · 耗时 " + lastResult.elapsed + " s";
+            toast("执行结束：退出码 " + lastResult.code + "，耗时 " + lastResult.elapsed + " 秒");
+            rpFinish(lastResult);
+            updatePreview();
+            if (!r.queueOutcome) {
+              var idleReason = stopRequested ? "stopped" : (Number(lastResult.code) === 0 ? "success" : "failed");
+              recordEngineResult(finishedEngine, lastResult, idleReason);
+            }
             stopRequested = false;
           }
-          dispatchIfIdle(r.result);
+          var active = r.queueActive || null;
+          var prevRunning = running;
+          var prevId = String(activeTaskId || "");
+          var prevEngine = String(activeTaskEngine || "");
+          var nextId = active ? String(active.id || "") : "";
+          var nextEngine = active ? String(active.engine || "video") : "";
+          if (active) {
+            running = true;
+            activeTaskId = nextId;
+            activeTaskEngine = nextEngine;
+            if (!prevRunning || prevId !== nextId) {
+              $("statusText").textContent = "队列中任务已启动";
+              rpShowStart(activeTaskEngine);
+              uiLog("queue:backend:active id=" + activeTaskId + " engine=" + activeTaskEngine);
+            }
+          } else if (r.running === true) {
+            running = true;
+            if (prevId && prevId !== nextId) activeTaskId = null;
+          } else {
+            running = false;
+            activeTaskId = null;
+            activeTaskEngine = "";
+          }
+          if (prevRunning !== running || prevId !== String(activeTaskId || "") || prevEngine !== String(activeTaskEngine || "")) syncButtons();
+          var activeChanged = (nextId !== prevId) || (!!nextId && nextEngine !== prevEngine);
+          maybeRefreshQueue(!!(lastResult || r.queueOutcome || activeChanged));
+        } else if (r.result) {
+          var result = r.result;
+          var finishedEngineLegacy = activeTaskEngine || rpEngine;
+          var fromQueue = !!activeTaskId;
+          running = false; syncButtons();
+          $("statusText").textContent = "结束 · 退出码 " + result.code + " · 耗时 " + result.elapsed + " s";
+          toast("执行结束：退出码 " + result.code + "，耗时 " + result.elapsed + " 秒");
+          rpFinish(result);
+          updatePreview();
+          if (!fromQueue) {
+            var idleReasonLegacy = stopRequested ? "stopped" : (Number(result.code) === 0 ? "success" : "failed");
+            recordEngineResult(finishedEngineLegacy, result, idleReasonLegacy);
+            stopRequested = false;
+          }
+          dispatchIfIdle(result);
         }
-
-        refreshQueue();
+        if (hasQueueMeta) maybeRefreshQueue(false);
+        else refreshQueue();
 
         var aboutEl = $("aboutDialog");
         var noticeEl = $("appUpdateNoticeDialog");

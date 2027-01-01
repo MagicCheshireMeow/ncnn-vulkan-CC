@@ -29,6 +29,7 @@ pub mod process;
 
 pub mod queue;
 
+pub mod single_instance;
 pub mod skills;
 
 pub mod tray;
@@ -95,6 +96,16 @@ pub struct AppState {
     pub cli_override: RwLock<HashMap<String, commands::app::CliOverride>>,
 
     pub gui_update: std::sync::Arc<gui_update::GuiUpdateState>,
+
+    pub tray_available: std::sync::atomic::AtomicBool,
+
+    pub ui_heartbeat: std::sync::Mutex<std::time::Instant>,
+
+    pub queue_driver_active: std::sync::atomic::AtomicBool,
+
+    pub queue_driver_seq: std::sync::atomic::AtomicU64,
+
+    pub queue_last_result: std::sync::Mutex<Option<Value>>,
 }
 
 impl AppState {
@@ -143,6 +154,11 @@ impl AppState {
             close_guard,
             cli_override: RwLock::new(HashMap::new()),
             gui_update: std::sync::Arc::new(gui_update::GuiUpdateState::default()),
+            tray_available: std::sync::atomic::AtomicBool::new(false),
+            ui_heartbeat: std::sync::Mutex::new(std::time::Instant::now()),
+            queue_driver_active: std::sync::atomic::AtomicBool::new(false),
+            queue_driver_seq: std::sync::atomic::AtomicU64::new(0),
+            queue_last_result: std::sync::Mutex::new(None),
         }
     }
 }
@@ -232,6 +248,7 @@ pub fn run() {
                 if let Some(state) = app_handle.try_state::<AppState>() {
                     if !state.close_guard.should_force_exit() {
                         api.prevent_close();
+                        crate::tray::show_main_window(app_handle);
                         diagnostics::log(format!(
                             "window:close_requested label={} action=confirm",
                             window.label()
@@ -256,9 +273,17 @@ pub fn run() {
     let handle = app.handle().clone();
     app.manage(AppState::new(handle.clone()));
     match tray::setup(&handle) {
-        Ok(()) => diagnostics::log("tray:setup_ok"),
+        Ok(()) => {
+            if let Some(state) = handle.try_state::<AppState>() {
+                state
+                    .tray_available
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            diagnostics::log("tray:setup_ok");
+        }
         Err(error) => diagnostics::log(format!("tray:setup_failed={}", error)),
     }
+    queue::driver::spawn(handle.clone());
     diagnostics::log("run:state_managed_pre_run");
     diagnostics::log("run:entering event loop");
 

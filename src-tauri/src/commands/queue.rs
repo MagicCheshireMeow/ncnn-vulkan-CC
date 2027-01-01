@@ -1,6 +1,8 @@
 
 
-use serde_json::Value;
+use std::sync::atomic::Ordering;
+
+use serde_json::{json, Value};
 use tauri::State;
 
 use crate::AppState;
@@ -8,49 +10,76 @@ use crate::AppState;
 
 #[tauri::command(rename = "queueEnqueue")]
 pub fn queue_enqueue(cfg: Value, state: State<'_, AppState>) -> Value {
-    state.queue.enqueue(cfg)
+    let result = state.queue.enqueue(cfg);
+    crate::queue::driver::notify();
+    result
 }
 
 
 #[tauri::command(rename = "queueList")]
 pub fn queue_list(state: State<'_, AppState>) -> Value {
-    state.queue.list()
+    let mut result = state.queue.list();
+    if let Some(object) = result.as_object_mut() {
+        let controller = if state.queue_driver_active.load(Ordering::SeqCst) {
+            "backend"
+        } else {
+            "frontend"
+        };
+        object.insert("controller".to_string(), json!(controller));
+        object.insert(
+            "trayAvailable".to_string(),
+            json!(state.tray_available.load(Ordering::SeqCst)),
+        );
+    }
+    result
 }
 
 
 #[tauri::command(rename = "queuePause")]
 pub fn queue_pause(task_id: String, state: State<'_, AppState>) -> Value {
-    state.queue.pause(&task_id)
+    let result = state.queue.pause(&task_id);
+    crate::queue::driver::notify();
+    result
 }
 
 
 #[tauri::command(rename = "queueResume")]
 pub fn queue_resume(task_id: String, state: State<'_, AppState>) -> Value {
-    state.queue.resume(&task_id)
+    let result = state.queue.resume(&task_id);
+    crate::queue::driver::notify();
+    result
 }
 
 
 #[tauri::command(rename = "queueStopTask")]
 pub fn queue_stop_task(task_id: String, state: State<'_, AppState>) -> Value {
-    state.queue.stop_task(&task_id)
+    let result = state.queue.stop_task(&task_id);
+    crate::queue::driver::notify();
+    result
 }
 
 
 #[tauri::command(rename = "queueDelete")]
 pub fn queue_delete(task_id: String, state: State<'_, AppState>) -> Value {
-    state.queue.delete(&task_id)
+    let result = state.queue.delete(&task_id);
+    crate::queue::driver::notify();
+    result
 }
 
 
 #[tauri::command(rename = "queueMove")]
 pub fn queue_move(task_id: String, delta: i32, state: State<'_, AppState>) -> Value {
-    state.queue.move_task(&task_id, delta)
+    let result = state.queue.move_task(&task_id, delta);
+    crate::queue::driver::notify();
+    result
 }
 
 
 #[tauri::command(rename = "queueReorder")]
 pub fn queue_reorder(task_id: String, to_index: usize, state: State<'_, AppState>) -> Value {
-    state.queue.reorder(&task_id, to_index)
+    let result = state.queue.reorder(&task_id, to_index);
+    crate::queue::driver::notify();
+    result
 }
 
 

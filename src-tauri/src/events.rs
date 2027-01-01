@@ -120,6 +120,8 @@ pub enum UiCommand {
 pub struct UiCommandPayload {
     pub cmd: UiCommand,
     pub token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tray_available: Option<bool>,
 }
 
 
@@ -501,10 +503,25 @@ mod tests {
             let value = serde_json::to_value(UiCommandPayload {
                 cmd,
                 token: "abc".to_string(),
+                tray_available: None,
             })
             .expect("ui_command 序列化失败");
             assert_eq!(value, json!({"cmd": expected, "token": "abc"}));
         }
+    }
+
+    #[test]
+    fn close_confirm_payload_carries_tray_availability() {
+        let value = serde_json::to_value(UiCommandPayload {
+            cmd: UiCommand::CloseConfirm,
+            token: "abc".to_string(),
+            tray_available: Some(false),
+        })
+        .expect("close_confirm 序列化失败");
+        assert_eq!(
+            value,
+            json!({"cmd": "close_confirm", "token": "abc", "tray_available": false})
+        );
     }
 
     #[test]

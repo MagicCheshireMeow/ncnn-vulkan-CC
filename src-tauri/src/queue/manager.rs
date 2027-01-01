@@ -288,6 +288,35 @@ impl QueueManager {
     }
 
 
+    pub fn running_info(&self) -> Option<(String, String)> {
+        let state = self.lock();
+        state
+            .tasks
+            .iter()
+            .find(|task| task.status == QueueStatus::Running)
+            .map(|task| (task.id.clone(), task.engine.clone()))
+    }
+
+
+    pub fn running_snapshot(&self) -> Option<Value> {
+        let state = self.lock();
+        state
+            .tasks
+            .iter()
+            .find(|task| task.status == QueueStatus::Running)
+            .map(|task| task.snapshot.clone())
+    }
+
+
+    pub fn has_runnable(&self) -> bool {
+        let state = self.lock();
+        state
+            .tasks
+            .iter()
+            .any(|task| matches!(task.status, QueueStatus::Queued | QueueStatus::Paused))
+    }
+
+
     pub fn next(&self) -> Value {
         let task_id_holder: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
         let result = self.change(|state| {
