@@ -743,7 +743,7 @@ body, #app, .app-shell { background-color: var(--bg-canvas); }
   background: var(--surface-2);
   flex-wrap: wrap;
 }
-.tab {
+.tab, .img-mode-tab {
   min-height: 30px;
   padding: 0 12px;
   border: 0;
@@ -757,8 +757,9 @@ body, #app, .app-shell { background-color: var(--bg-canvas); }
   display: inline-flex;
   align-items: center;
 }
-.tab:hover { color: var(--text-1); }
+.tab:hover, .img-mode-tab:hover { color: var(--text-1); }
 .tab.active { background: var(--surface-1); color: var(--accent-text); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+.img-mode-tab.active { background: var(--surface-1); color: var(--accent-text); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
 
 
 .actionbar {

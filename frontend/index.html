@@ -453,6 +453,11 @@
             </div>
           </header>
 
+          <nav id="imgModeTabs" class="tabs img-mode-tabs" role="tablist" aria-label="图像工作方式">
+            <button class="img-mode-tab active" type="button" role="tab" aria-selected="true" data-img-mode="t2i">文生图 · T2I</button>
+            <button class="img-mode-tab" type="button" role="tab" aria-selected="false" data-img-mode="edit" title="需至少 1 张参考图">图像编辑 · EDIT</button>
+          </nav>
+
           <div class="actionbar">
             <button id="imgRunBtn" class="primary" type="button">▶ 运行 MiniMax H3 Image</button>
             <button id="wbQueueImageBtn" class="wb-only" type="button" title="将当前参数加入任务队列，不立即启动">＋ 加入队列</button>
@@ -464,12 +469,6 @@
             <div class="flow-col">
               <section class="card flow-card">
                 <div class="card-title"><span class="step-no">01</span><h2>文生图 / 图像编辑</h2></div>
-                <div class="field"><label>工作方式</label>
-                  <div class="row">
-                    <label class="row radio-row" style="gap:6px"><input id="imgModeT2I" type="radio" name="imgMode" value="t2i" checked style="width:auto;min-height:auto"> 文生图</label>
-                    <label class="row radio-row" style="gap:6px"><input id="imgModeEdit" type="radio" name="imgMode" value="edit" style="width:auto;min-height:auto"> 图像编辑（需 ≥1 张参考图）</label>
-                  </div>
-                </div>
                 <div class="field prompt-field">
                   <div class="label-row"><label for="imgPrompt">提示词 -p（必填）</label><button id="imgExpandPromptBtn" class="mini ghost" type="button">⤢ 放大编辑</button></div>
                   <textarea id="imgPrompt" class="prompt-main" rows="9" placeholder="Describe the image to generate or edit."></textarea>

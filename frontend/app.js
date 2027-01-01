@@ -954,7 +954,7 @@
         else if (t.indexOf("RAM 预算") >= 0) pushIds(els, ["ramBudget"]);
         else if (t.indexOf("VRAM 预算") >= 0) pushIds(els, ["vramBudget"]);
       } else if (engine === "image") {
-        if (t.indexOf("未知的工作方式") >= 0) pushIds(els, ["imgModeT2I", "imgModeEdit"]);
+        if (t.indexOf("未知的工作方式") >= 0) pushIds(els, ["imgModeTabs"]);
         else if (t.indexOf("请输入提示词") >= 0) pushIds(els, ["imgPrompt"]);
         else if (t.indexOf("输出文件必须") >= 0) pushIds(els, ["imgOutput"]);
         else if (t.indexOf("参考图最多") >= 0) pushIds(els, ["imgRefsBox", "imgAddRefsBtn"]);
@@ -1629,13 +1629,36 @@
   function updateImageSizeHint() {
     var el = $("imgSizeHint"); if (!el) return;
     var isEdit = imageState.mode === "edit";
-    if (isEdit && imageState.images.length > 0 && !imageState.sizeExplicit) {
+    if (isEdit && !imageState.images.length) {
+      el.textContent = "编辑模式：需添加至少 1 张参考图；添加后默认跟随参考图原图尺寸（-s 可手动指定）";
+    } else if (isEdit && !imageState.sizeExplicit) {
       el.textContent = "编辑模式：分辨率跟随参考图原图（不传 -s）";
-    } else if (isEdit && imageState.sizeExplicit) {
+    } else if (isEdit) {
       el.textContent = "编辑模式：已手动指定尺寸，将按此尺寸生成（可能缩放参考图）";
     } else {
       el.textContent = "文生图：按指定尺寸生成（-s）";
     }
+  }
+
+  function syncImageModeTabs() {
+    var active = imageState.mode === "edit" ? "edit" : "t2i";
+    document.querySelectorAll("#imgModeTabs .img-mode-tab").forEach(function (b) {
+      var on = b.getAttribute("data-img-mode") === active;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+      b.tabIndex = on ? 0 : -1;
+    });
+  }
+
+  function setImageMode(mode) {
+    var next = mode === "edit" ? "edit" : "t2i";
+    if (imageState.mode === next) { syncImageModeTabs(); return; }
+    imageState.mode = next;
+    syncImageModeTabs();
+    updateImageSizeHint();
+    updateTaskIntro();
+    syncTaskCtxUi();
+    schedulePreview();
   }
 
   function renderImageRefs() {
@@ -1667,8 +1690,7 @@
     $("imgFixedMods").value = String(imageState.fixedModulations);
     $("imgCacheDir").value = imageState.cacheDir; $("imgCacheSize").value = imageState.cacheSize;
     $("imgRamBudget").value = imageState.ramBudget; $("imgVramBudget").value = imageState.vramBudget;
-    $("imgModeT2I").checked = imageState.mode === "t2i";
-    $("imgModeEdit").checked = imageState.mode === "edit";
+    syncImageModeTabs();
     renderImageRefs();
     updateTaskIntro();
     syncTaskCtxUi();
@@ -1676,8 +1698,26 @@
   }
   function bindImage() {
     $("imgPrompt").oninput = function () { imageState.prompt = this.value; schedulePreview(); };
-    $("imgModeT2I").onchange = function () { if (this.checked) { imageState.mode = "t2i"; updateImageSizeHint(); updateTaskIntro(); syncTaskCtxUi(); schedulePreview(); } };
-    $("imgModeEdit").onchange = function () { if (this.checked) { imageState.mode = "edit"; updateImageSizeHint(); updateTaskIntro(); syncTaskCtxUi(); schedulePreview(); } };
+    document.querySelectorAll("#imgModeTabs .img-mode-tab").forEach(function (b) {
+      b.onclick = function () { setImageMode(b.getAttribute("data-img-mode")); };
+    });
+    var imgModeNav = $("imgModeTabs");
+    if (imgModeNav) imgModeNav.addEventListener("keydown", function (e) {
+      if (["ArrowLeft", "ArrowRight", "Home", "End"].indexOf(e.key) < 0) return;
+      var btns = Array.prototype.slice.call(imgModeNav.querySelectorAll(".img-mode-tab"));
+      if (!btns.length) return;
+      var cur = btns.findIndex(function (b) { return b.classList.contains("active"); });
+      if (cur < 0) cur = 0;
+      var next = cur;
+      if (e.key === "ArrowRight") next = (cur + 1) % btns.length;
+      else if (e.key === "ArrowLeft") next = (cur + btns.length - 1) % btns.length;
+      else if (e.key === "Home") next = 0;
+      else if (e.key === "End") next = btns.length - 1;
+      e.preventDefault();
+      var target = btns[next];
+      setImageMode(target.getAttribute("data-img-mode"));
+      try { target.focus(); } catch (err) {  }
+    });
     $("imgOutput").oninput = function () { imageState.output = this.value; schedulePreview(); };
 
     $("imgSizeW").oninput = function () { alignCustomImageSize("w", false); };
