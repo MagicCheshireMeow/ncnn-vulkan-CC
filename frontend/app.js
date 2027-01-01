@@ -5309,7 +5309,7 @@
     if (gpuTrack && gpu.name) gpuTrack.setAttribute("aria-label", "GPU 利用率（" + gpu.name + "）");
   }
   function pollHardware() {
-    if (getShell() !== "workbench" || document.hidden) return Promise.resolve(null);
+    if (document.hidden) return Promise.resolve(null);
     var a = lazyApi();
     if (!a || typeof a.hwSnapshot !== "function") return Promise.resolve(null);
     var dev = null;
@@ -5334,14 +5334,9 @@
     applyHwDock(saved === "1", false);
   }
   function syncHwLoop() {
-    var on = getShell() === "workbench";
-    if (on) {
-      if (!hwTimer) {
-        hwTimer = setInterval(pollHardware, 3000);
-        pollHardware();
-      }
-    } else if (hwTimer) {
-      clearInterval(hwTimer); hwTimer = null;
+    if (!hwTimer) {
+      hwTimer = setInterval(pollHardware, 3000);
+      pollHardware();
     }
   }
 
@@ -5620,7 +5615,7 @@
     };
     restoreHwDock();
     document.addEventListener("visibilitychange", function () {
-      if (!document.hidden && getShell() === "workbench") pollHardware();
+      if (!document.hidden) pollHardware();
     });
     syncHwLoop();
   }

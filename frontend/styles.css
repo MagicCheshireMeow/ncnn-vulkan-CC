@@ -1340,7 +1340,6 @@ button.dlg-close, .dlg-close {
 
 
 html[data-shell="minimal"] .wb-only { display: none !important; }
-html[data-shell="minimal"] #hwDock { display: none; }
 
 
 .hw-dock {
