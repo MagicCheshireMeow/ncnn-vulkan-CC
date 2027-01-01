@@ -2,8 +2,11 @@
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
+#[cfg(windows)]
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -11,6 +14,10 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::events::EventSender;
+
+/// 后端待取日志的硬上限（与前端 #logArea 的 2000 行 DOM 上限一致），
+/// 避免隐藏到托盘/前端节流时 CLI 持续输出把内存无限堆高。
+const MAX_PENDING_LOGS: usize = 2000;
 
 
 #[derive(Debug, Clone, PartialEq)]
@@ -131,9 +138,14 @@ impl PathProxy {
     }
 
 
-    fn writable_dir(dir: PathBuf) -> PathBuf {
-        if std::fs::create_dir_all(&dir).is_err() {
-            return std::env::temp_dir();
+    fn is_ascii_path(path: &Path) -> bool {
+        path.as_os_str().to_string_lossy().chars().all(|c| c.is_ascii())
+    }
+
+
+    fn probe_writable(dir: &Path) -> bool {
+        if std::fs::create_dir_all(dir).is_err() {
+            return false;
         }
         let probe = dir.join(format!("h3probe_{}", Self::tag()));
         match std::fs::OpenOptions::new()
@@ -143,10 +155,32 @@ impl PathProxy {
         {
             Ok(_) => {
                 let _ = std::fs::remove_file(&probe);
-                dir
+                true
             }
-            Err(_) => std::env::temp_dir(),
+            Err(_) => false,
         }
+    }
+
+
+    fn writable_dir(dir: PathBuf) -> PathBuf {
+        if Self::is_ascii_path(&dir) && Self::probe_writable(&dir) {
+            return dir;
+        }
+        // 中文用户名下 %TEMP% 本身也含非 ASCII：逐级回退到纯 ASCII 且可写的目录。
+        let mut candidates = vec![Self::staging_dir(&std::env::temp_dir())];
+        if let Some(public) = std::env::var_os("PUBLIC") {
+            candidates.push(PathBuf::from(public).join("h3-ncnn-vulkan-proxy"));
+        }
+        candidates.push(PathBuf::from(r"C:\Users\Public\h3-ncnn-vulkan-proxy"));
+        if let Some(program_data) = std::env::var_os("ProgramData") {
+            candidates.push(PathBuf::from(program_data).join("h3-ncnn-vulkan-proxy"));
+        }
+        for candidate in candidates {
+            if Self::is_ascii_path(&candidate) && Self::probe_writable(&candidate) {
+                return candidate;
+            }
+        }
+        dir
     }
 
 
@@ -187,10 +221,20 @@ impl PathProxy {
 
 
         let mut ref_dir: Option<PathBuf> = None;
+        const VALUE_FLAGS: &[&str] = &[
+            "-p", "--prompt", "-n", "--negative", "-s", "--size", "-f", "--frames",
+            "-l", "--scheduler", "-r", "--seed", "-m", "--model", "-g", "--gpu",
+            "-b", "--batch", "--lora-scale", "--reference-short-edge",
+            "--reference-video-short-edge", "--kv-cache-mib", "--ram-budget",
+            "--vram-budget", "--cache-dir", "--cache-size",
+        ];
 
         while position < rewritten.len() {
-
-
+            // 值本身可能恰好等于路径 flag（例如提示词就是 "-i"）：跳过已知非路径 flag 的值。
+            if VALUE_FLAGS.contains(&rewritten[position].as_str()) {
+                position += 2;
+                continue;
+            }
             let Some(role) = PathRole::of(&rewritten[position]) else {
                 position += 1;
                 continue;
@@ -293,6 +337,8 @@ impl PathProxy {
                     let _ = std::fs::remove_file(temp);
                 }
                 Err(_) => {
+                    // copy 可能已写出半截目标文件：先删掉残留，才能把原文件恢复回去。
+                    let _ = std::fs::remove_file(real);
                     if let Some(path) = &backup {
                         let _ = std::fs::rename(path, real);
                     }
@@ -386,6 +432,9 @@ struct ProcessState {
 
     child: Option<Child>,
 
+    #[cfg(windows)]
+    job: Option<OwnedHandle>,
+
     logs: VecDeque<(String, String)>,
 
     result: Option<ProcessResult>,
@@ -401,6 +450,8 @@ struct ProcessState {
     start_time: Option<Instant>,
 
     path_proxy: Option<PathProxy>,
+
+    exiting: bool,
 }
 
 
@@ -410,6 +461,8 @@ pub struct ProcessManager {
     state: Arc<Mutex<ProcessState>>,
 
     sender: Option<EventSender>,
+
+    starting: Arc<AtomicBool>,
 }
 
 impl Default for ProcessManager {
@@ -417,8 +470,60 @@ impl Default for ProcessManager {
         Self {
             state: Arc::new(Mutex::new(ProcessState::default())),
             sender: None,
+            starting: Arc::new(AtomicBool::new(false)),
         }
     }
+}
+
+struct StartGuard<'a>(&'a AtomicBool);
+
+impl Drop for StartGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+#[cfg(windows)]
+fn attach_kill_on_close_job(child: &Child) -> Option<OwnedHandle> {
+    use std::ffi::c_void;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    unsafe {
+        let raw = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if raw.is_null() {
+            return None;
+        }
+        let job = OwnedHandle::from_raw_handle(raw as _);
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let set = SetInformationJobObject(
+            job.as_raw_handle() as _,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        );
+        if set == 0 {
+            return None;
+        }
+        let assigned = AssignProcessToJobObject(
+            job.as_raw_handle() as _,
+            child.as_raw_handle() as _,
+        );
+        if assigned == 0 {
+            return None;
+        }
+        Some(job)
+    }
+}
+
+fn push_log_locked(guard: &mut ProcessState, level: &str, text: String) {
+    if guard.logs.len() >= MAX_PENDING_LOGS {
+        guard.logs.pop_front();
+    }
+    guard.logs.push_back((level.to_string(), text));
 }
 
 impl ProcessManager {
@@ -427,15 +532,14 @@ impl ProcessManager {
         Self {
             state: Arc::new(Mutex::new(ProcessState::default())),
             sender: Some(sender),
+            starting: Arc::new(AtomicBool::new(false)),
         }
     }
 
 
     fn push_log(state: &Arc<Mutex<ProcessState>>, level: &str, text: &str) {
         if let Ok(mut guard) = state.lock() {
-            guard
-                .logs
-                .push_back((level.to_string(), text.to_string()));
+            push_log_locked(&mut guard, level, text.to_string());
         }
     }
 
@@ -448,21 +552,35 @@ impl ProcessManager {
         warnings: Vec<String>,
     ) -> Value {
 
-        if let Ok(mut guard) = self.state.lock() {
-            let still_running = guard
-                .child
-                .as_mut()
-                .is_some_and(|child| child.try_wait().ok().flatten().is_none());
-            if still_running {
-                return json!({"ok": false, "errors": ["已有任务正在运行，请先停止"]});
-            }
+        if self
+            .starting
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return json!({"ok": false, "errors": ["任务正在启动，请稍后重试"]});
+        }
+        let _start_guard = StartGuard(&self.starting);
 
-            if guard
-                .child
-                .as_mut()
-                .is_some_and(|child| child.try_wait().ok().flatten().is_some())
-            {
-                guard.child = None;
+        match self.state.lock() {
+            Ok(mut guard) => {
+                if guard.exiting {
+                    return json!({"ok": false, "errors": ["程序正在退出"]});
+                }
+                if let Some(child) = guard.child.as_mut() {
+                    if child.try_wait().ok().flatten().is_none() {
+                        return json!({"ok": false, "errors": ["已有任务正在运行，请先停止"]});
+                    }
+                    // child 已退出但后台收尾线程尚未发布结果：不能清槽后立刻开新进程，
+                    // 否则旧收尾线程会 wait 到新进程并写错退出码/耗时。
+                    return json!({"ok": false, "errors": ["上一任务正在收尾，请稍后重试"]});
+                }
+                #[cfg(windows)]
+                {
+                    guard.job = None;
+                }
+            }
+            Err(_) => {
+                return json!({"ok": false, "errors": ["启动进程失败：状态锁被污染"]});
             }
         }
 
@@ -504,13 +622,36 @@ impl ProcessManager {
         let stderr = child.stderr.take();
 
 
-        {
-            if let Ok(mut guard) = self.state.lock() {
+        match self.state.lock() {
+            Ok(mut guard) => {
+                if guard.exiting {
+                    // 启动期间退出流程已开始：立即终止刚拉起的进程并清理代理文件。
+                    drop(guard);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    if let Some(mut active) = proxy {
+                        let _ = active.cleanup();
+                    }
+                    return json!({"ok": false, "errors": ["程序正在退出"]});
+                }
+                #[cfg(windows)]
+                {
+                    // 进程退出时由系统关闭 Job 句柄，终止整个 CLI 进程树，避免 GUI 退出/崩溃后残留孤儿进程。
+                    guard.job = attach_kill_on_close_job(&child);
+                }
                 guard.child = Some(child);
                 guard.result = None;
                 guard.stop_requested = false;
                 guard.start_time = Some(Instant::now());
                 guard.path_proxy = proxy;
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                if let Some(mut active) = proxy {
+                    let _ = active.cleanup();
+                }
+                return json!({"ok": false, "errors": ["启动进程失败：状态锁被污染"]});
             }
         }
         Self::push_log(&self.state, "i", &format!("$ {}", preview));
@@ -529,15 +670,13 @@ impl ProcessManager {
 
 
         let out_state = Arc::clone(&state);
-        let out_sender = sender.clone();
         let out_thread = std::thread::spawn(move || {
-            read_stdout(stdout, &out_state, out_sender);
+            read_stdout(stdout, &out_state);
         });
 
         let err_state = Arc::clone(&state);
-        let err_sender = sender.clone();
         let err_thread = std::thread::spawn(move || {
-            read_stderr(stderr, &err_state, err_sender);
+            read_stderr(stderr, &err_state);
         });
 
 
@@ -549,6 +688,16 @@ impl ProcessManager {
 
             let (code, elapsed, stopped) = {
                 let mut guard = join_state.lock().expect("进程状态锁被污染");
+                if guard.exiting {
+                    // 退出路径已主动清理临时文件并终止进程；不再回写结果，
+                    // 让磁盘上的 Running 任务在下次启动按 PRD 重置为 Queued 自动恢复。
+                    guard.child = None;
+                    #[cfg(windows)]
+                    {
+                        guard.job = None;
+                    }
+                    return;
+                }
                 let code = guard
                     .child
                     .as_mut()
@@ -568,6 +717,10 @@ impl ProcessManager {
                 };
                 guard.result = Some(result);
                 guard.child = None;
+                #[cfg(windows)]
+                {
+                    guard.job = None;
+                }
                 guard.next_seq += 1;
                 let outcome = ProcessOutcome {
                     seq: guard.next_seq,
@@ -581,10 +734,10 @@ impl ProcessManager {
                     "[完成] 退出码 {}，耗时 {:.1} 秒",
                     code, elapsed
                 );
-                guard.logs.push_back(("s".to_string(), status_line));
+                push_log_locked(&mut guard, "s", status_line);
                 if let Some(mut active) = guard.path_proxy.take() {
-                    for note in active.finalize(code == 0) {
-                        guard.logs.push_back(("i".to_string(), note));
+                    for note in active.finalize(code == 0 && !stopped) {
+                        push_log_locked(&mut guard, "i", note);
                     }
                 }
                 (code, elapsed, stopped)
@@ -674,7 +827,7 @@ impl ProcessManager {
             if let Some(item) = &legacy {
                 if let Some(mut active) = guard.path_proxy.take() {
                     for note in active.finalize(item.code == 0) {
-                        guard.logs.push_back(("i".to_string(), note));
+                        push_log_locked(&mut guard, "i", note);
                     }
                 }
                 outcomes.push(ProcessOutcome {
@@ -724,6 +877,64 @@ impl ProcessManager {
             .unwrap_or(false)
     }
 
+    /// child 槽仍被占用（含进程已退出但收尾线程尚未发布结果的短暂窗口）。
+    pub fn has_active_session(&self) -> bool {
+        self.state
+            .lock()
+            .ok()
+            .and_then(|guard| guard.child.as_ref().map(|_| true))
+            .unwrap_or(false)
+    }
+
+    pub fn is_exiting(&self) -> bool {
+        self.state.lock().ok().and_then(|guard| Some(guard.exiting)).unwrap_or(false)
+    }
+
+    /// 退出程序前的同步清理：终止 CLI 进程树、释放 Job 句柄、立即清理 PathProxy 临时文件，
+    /// 同时标记 exiting 阻止队列驱动在退出过程中重新拉起下一个任务。
+    pub fn shutdown_for_exit(&self) -> bool {
+        let mut killed = false;
+        let cleanup_notes = match self.state.lock() {
+            Ok(mut guard) => {
+                guard.exiting = true;
+                guard.stop_requested = true;
+                if let Some(child) = guard.child.as_mut() {
+                    if child.try_wait().ok().flatten().is_none() {
+                        killed = true;
+                        #[cfg(windows)]
+                        {
+                            let pid = child.id();
+                            let tree = crate::process::hidden_command("taskkill")
+                                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                                .output()
+                                .map(|out| out.status.success())
+                                .unwrap_or(false);
+                            if !tree {
+                                let _ = child.kill();
+                            }
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            let _ = child.kill();
+                        }
+                    }
+                }
+                #[cfg(windows)]
+                {
+                    guard.job = None;
+                }
+                guard
+                    .path_proxy
+                    .take()
+                    .map(|mut active| active.cleanup())
+                    .unwrap_or_default()
+            }
+            Err(_) => Vec::new(),
+        };
+        let _ = cleanup_notes;
+        killed
+    }
+
 
     pub fn show_help(exe: &Path, cwd: &Path) -> Value {
         if !exe.is_file() {
@@ -767,7 +978,6 @@ fn read_lines<R: BufRead, S: Into<String>>(
     reader: Option<R>,
     level: S,
     state: &Arc<Mutex<ProcessState>>,
-    sender: Option<EventSender>,
 ) {
     let level = level.into();
     let Some(mut reader) = reader else { return; };
@@ -784,16 +994,13 @@ fn read_lines<R: BufRead, S: Into<String>>(
                     .trim_end_matches(['\r', '\n'])
                     .to_string();
                 if let Ok(mut guard) = state.lock() {
-                    guard.logs.push_back((level.clone(), text.clone()));
-                }
-                if let Some(sender) = &sender {
-                    let _ = sender.put("log", json!({"level": level, "text": text}));
+                    push_log_locked(&mut guard, &level, text);
                 }
             }
             Err(err) => {
                 let text = format!("[日志读取异常] {}", err);
                 if let Ok(mut guard) = state.lock() {
-                    guard.logs.push_back(("e".to_string(), text));
+                    push_log_locked(&mut guard, "e", text);
                 }
                 break;
             }
@@ -806,20 +1013,12 @@ fn round2(value: f64) -> f64 {
 }
 
 
-fn read_stdout(
-    stream: Option<std::process::ChildStdout>,
-    state: &Arc<Mutex<ProcessState>>,
-    sender: Option<EventSender>,
-) {
-    read_lines(stream.map(BufReader::new), "o", state, sender);
+fn read_stdout(stream: Option<std::process::ChildStdout>, state: &Arc<Mutex<ProcessState>>) {
+    read_lines(stream.map(BufReader::new), "o", state);
 }
 
-fn read_stderr(
-    stream: Option<std::process::ChildStderr>,
-    state: &Arc<Mutex<ProcessState>>,
-    sender: Option<EventSender>,
-) {
-    read_lines(stream.map(BufReader::new), "e", state, sender);
+fn read_stderr(stream: Option<std::process::ChildStderr>, state: &Arc<Mutex<ProcessState>>) {
+    read_lines(stream.map(BufReader::new), "e", state);
 }
 
 #[cfg(test)]
@@ -961,6 +1160,43 @@ mod tests {
         );
         assert_eq!(started["ok"], false);
         assert!(started["errors"][0].as_str().unwrap().contains("CLI 未找到"));
+    }
+
+    #[test]
+    fn pending_logs_capped_to_latest_lines() {
+        let manager = ProcessManager::default();
+        for i in 0..(MAX_PENDING_LOGS + 123) {
+            manager.inject_log("o", &format!("line-{}", i));
+        }
+        let poll = manager.poll_logs();
+        let lines = poll["lines"].as_array().unwrap();
+        assert_eq!(lines.len(), MAX_PENDING_LOGS, "后端待取日志必须有上限");
+        assert_eq!(lines[0][1], json!("line-123"), "淘汰最旧日志、保留最新日志");
+        assert_eq!(lines[MAX_PENDING_LOGS - 1][1], json!(format!("line-{}", MAX_PENDING_LOGS + 122)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn job_object_kills_child_when_handle_closed() {
+        let mut cmd = crate::process::hidden_command("cmd");
+        cmd.args(["/C", "ping", "-n", "20", "127.0.0.1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut child = cmd.spawn().expect("spawn ping");
+        let job = attach_kill_on_close_job(&child).expect("attach job object");
+        drop(job);
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if child.try_wait().unwrap().is_some() {
+                break;
+            }
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                panic!("Job Object 关闭后子进程仍存活");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     #[test]
@@ -1363,6 +1599,27 @@ mod tests {
 
 
     #[test]
+    fn path_proxy_skips_flag_like_prompt_values() {
+        let cwd = std::env::temp_dir();
+        let out = cwd.join(format!("镖人_提示词等于flag_{}.mkv", std::process::id()));
+        let args = vec![
+            "fake.exe".to_string(),
+            "-p".to_string(),
+            "-i".to_string(),
+            "-o".to_string(),
+            out.to_string_lossy().into_owned(),
+        ];
+        let (rewritten, proxy) = PathProxy::apply(&args, &cwd).unwrap();
+        assert_eq!(rewritten[2], "-i", "提示词值必须原样保留");
+        let proxy = proxy.expect("中文输出路径仍必须被代理");
+        assert_eq!(proxy.real_output.as_ref(), Some(&out));
+        assert!(proxy.temp_output.is_some());
+        assert_ne!(rewritten[4], args[4], "输出路径必须改写为 ASCII 临时路径");
+        assert!(rewritten[4].chars().all(|c| c.is_ascii()));
+    }
+
+
+    #[test]
     #[ignore = "需要真实 CLI / 模型 / 中文 WAV，手动 --ignored 执行"]
     fn real_machine_ref2va_chinese_reference_audio() {
         let app_root = PathBuf::from(r"C:\ProtableApp\ncnn vulkan CC");
@@ -1554,7 +1811,7 @@ mod tests {
     fn read_lines_tolerates_invalid_utf8_bytes() {
         let manager = ProcessManager::default();
         let stream = std::io::Cursor::new(b"normal-line\nGBK-\xff\xfe-tail\n".to_vec());
-        read_lines(Some(stream), "o", &manager.state, None);
+        read_lines(Some(stream), "o", &manager.state);
         let lines = manager.poll_logs()["lines"].clone();
         let texts: Vec<&str> = lines
             .as_array()

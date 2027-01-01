@@ -100,8 +100,9 @@ pub fn mismatch_error(expected: &str, actual: &str) -> String {
 
 
 pub fn cleanup_failed(final_path: &Path, part: &Path) {
-    let _ = std::fs::remove_file(final_path);
+    // 校验在落最终文件之前完成：失败时只清理临时文件，绝不动可能已存在的旧最终文件。
     let _ = std::fs::remove_file(part);
+    let _ = std::fs::remove_file(final_path.with_extension("tmp"));
 }
 
 
@@ -116,11 +117,9 @@ pub fn finalize_download(
 
     check_size(part, expected_size)?;
 
-    let cross_volume = atomic_commit(part, final_path)?;
-
     let sha = match expected_sha {
         Some(s) if !s.trim().is_empty() && verify_enabled => {
-            let actual = sha256_stream(final_path, progress)?;
+            let actual = sha256_stream(part, progress)?;
             if normalize_sha(s) != actual {
                 return Err(mismatch_error(s, &actual));
             }
@@ -128,6 +127,8 @@ pub fn finalize_download(
         }
         _ => VerifyState::Skipped,
     };
+
+    let cross_volume = atomic_commit(part, final_path)?;
     Ok((sha, cross_volume))
 }
 
@@ -217,6 +218,23 @@ mod tests {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
     }
+
+    #[test]
+    fn d_failed_verify_preserves_existing_final() {
+        let part = write_temp("bad.bin.part", b"corrupt-data");
+        let final_path = part.with_extension("bin");
+        std::fs::write(&final_path, b"original-good").unwrap();
+        let expected = "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9";
+        let err = finalize_download(&part, &final_path, 12, Some(expected), true, None)
+            .unwrap_err();
+        assert!(err.contains("Sha256 校验不符"), "{}", err);
+        assert_eq!(std::fs::read(&final_path).unwrap(), b"original-good",
+            "校验失败绝不能覆盖或删除原有最终文件");
+        cleanup_failed(&final_path, &part);
+        assert_eq!(std::fs::read(&final_path).unwrap(), b"original-good");
+        assert!(!part.exists());
+    }
+
 
     #[test]
     fn d_normalize_sha_handles_0x_and_case() {

@@ -14,42 +14,10 @@ use crate::AppState;
 
 #[tauri::command(rename = "saveConfig")]
 pub fn save_config(cfg: Value, state: State<'_, AppState>) -> Value {
-    let path = state.config_store.path().to_path_buf();
-    let mut root = match std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .filter(Value::is_object)
-    {
-        Some(value) => value,
-        None => json!({}),
-    };
     let Some(source) = cfg.as_object() else {
         return json!({"ok": false, "errors": ["保存配置失败：配置必须是对象"]});
     };
-    if let Some(target) = root.as_object_mut() {
-        for (key, value) in source {
-            if key == "updateManager" {
-                continue;
-            }
-            target.insert(key.clone(), value.clone());
-        }
-    }
-    let text = match serde_json::to_string_pretty(&root) {
-        Ok(text) => text,
-        Err(err) => return json!({"ok": false, "errors": [format!("保存配置失败：{}", err)]}),
-    };
-    let mut temp = path.as_os_str().to_os_string();
-    temp.push(crate::constants::CONFIG_TMP_SUFFIX);
-    let temp_path = PathBuf::from(temp);
-    if let Err(err) = std::fs::write(&temp_path, text.as_bytes()) {
-        return json!({"ok": false, "errors": [format!("保存配置失败：{}", err)]});
-    }
-    if let Err(err) = crate::config::store::atomic_replace(&temp_path, &path) {
-        let _ = std::fs::remove_file(&temp_path);
-        return json!({"ok": false, "errors": [format!("保存配置失败：{}", err)]});
-    }
-    state.config_store.invalidate();
-    json!({"ok": true, "path": path.to_string_lossy().into_owned()})
+    state.config_store.merge_root(source)
 }
 
 
@@ -372,8 +340,7 @@ pub(crate) fn run_cfg(state: &AppState, cfg: &Value) -> Value {
         built.warnings.clone(),
     );
     if result.get("ok").and_then(Value::as_bool) != Some(true) {
-
-        state.close_guard.set_process_busy(false);
+        clear_process_busy_if_idle(state);
     }
     result
 }
@@ -385,11 +352,22 @@ pub fn run_command(cfg: Value, state: State<'_, AppState>) -> Value {
 }
 
 
+fn clear_process_busy_if_idle(state: &AppState) {
+    if state.process.has_active_session() {
+        return;
+    }
+    if state.queue.running_info().is_some() || state.queue.has_runnable() {
+        return;
+    }
+    state.close_guard.set_process_busy(false);
+}
+
+
 #[tauri::command(rename = "stopProcess")]
 pub fn stop_process(state: State<'_, AppState>) -> Value {
     let result = state.process.stop();
     if result.get("ok").and_then(Value::as_bool) == Some(true) {
-        state.close_guard.set_process_busy(false);
+        clear_process_busy_if_idle(state.inner());
     }
     result
 }
@@ -405,7 +383,7 @@ pub fn poll_logs(state: State<'_, AppState>) -> Value {
     if result.get("running").and_then(Value::as_bool) == Some(false)
         && state.close_guard.is_busy()
     {
-        state.close_guard.set_process_busy(false);
+        clear_process_busy_if_idle(state.inner());
     }
     if let Some(object) = result.as_object_mut() {
         let controller = if state

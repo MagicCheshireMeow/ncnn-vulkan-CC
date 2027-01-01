@@ -27,10 +27,14 @@ pub fn plan_model_downloads(
     let mut skipped = 0usize;
     for file in files {
 
-        let relative = if file.path.starts_with(tree_prefix) {
+        let prefix = tree_prefix.trim_end_matches('/');
+        let has_prefix = !prefix.is_empty()
+            && (file.path == prefix
+                || file.path.starts_with(&format!("{}/", prefix)));
+        let relative = if has_prefix {
             file.path.clone()
         } else {
-            format!("{}/{}", tree_prefix.trim_end_matches('/'), file.path)
+            format!("{}/{}", prefix, file.path)
         };
         let final_path = safe_join(engine_root, &relative)?;
         if let Ok(meta) = std::fs::metadata(&final_path) {
@@ -234,6 +238,18 @@ mod tests {
     fn d15_plan_rejects_traversal() {
         let files = vec![file("../evil", "t2va")];
         assert!(plan_model_downloads(&files, Path::new("C:/app"), "vae").is_err());
+    }
+
+    #[test]
+    fn d_plan_prefix_requires_path_boundary() {
+        let dir = std::env::temp_dir().join(format!("h3-models-{}", uuid::Uuid::new_v4()));
+        let root = dir.join("models/h3");
+        let files = vec![file("vae2/new.ncnn", "t2va"), file("vae/inside.ncnn", "t2va")];
+        let plan = plan_model_downloads(&files, &root, "vae").unwrap();
+        assert_eq!(plan.downloads.len(), 2);
+        assert_eq!(plan.downloads[0].1, root.join("vae/vae2/new.ncnn"),
+            "vae2 不等于 vae 前缀，必须补上前缀而非当成已有前缀");
+        assert_eq!(plan.downloads[1].1, root.join("vae/inside.ncnn"));
     }
 
     #[test]

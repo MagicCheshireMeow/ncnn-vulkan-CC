@@ -61,7 +61,11 @@ impl ConfigStore {
         let text = serde_json::to_string_pretty(cfg)
             .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
         fs::write(&temp_path, text.as_bytes())?;
-        atomic_replace(&temp_path, &self.path)
+        if let Err(err) = atomic_replace(&temp_path, &self.path) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(err);
+        }
+        Ok(())
     }
 
 
@@ -135,6 +139,27 @@ impl ConfigStore {
             }
             Err(err) => json!({"ok": false, "errors": [format!("保存更新配置失败：{}", err)]}),
         }
+    }
+
+
+    /// 根级配置合并（如前端 saveConfig）：与 save/patch 共用同一把写锁，避免并发覆盖 updateManager。
+    pub fn merge_root(&self, source: &Map<String, Value>) -> Value {
+        crate::util::path::invalidate_free_space_cache();
+        let mut guard = self.cache.write().expect("配置 RwLock 被污染");
+        let mut cfg = self.read_raw();
+        if let Some(target) = cfg.as_object_mut() {
+            for (key, value) in source {
+                if key == "updateManager" {
+                    continue;
+                }
+                target.insert(key.clone(), value.clone());
+            }
+        }
+        if let Err(err) = self.write_raw(&cfg) {
+            return json!({"ok": false, "errors": [format!("保存配置失败：{}", err)]});
+        }
+        *guard = Some(Self::merged(&cfg));
+        json!({"ok": true, "path": self.path.to_string_lossy().into_owned()})
     }
 
 
@@ -429,6 +454,35 @@ mod tests {
             CONFIG_TMP_SUFFIX
         )).exists(), "临时文件必须已被原子替换");
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+
+    #[test]
+    fn merge_root_preserves_update_manager_and_syncs_cache() {
+        let dir = std::env::temp_dir().join(format!("h3-config-merge-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("可创建临时目录");
+        let path = dir.join("ncnn vulkan CC-config.json");
+        let _ = fs::remove_file(&path);
+        let store = ConfigStore::new(&path);
+        assert_eq!(store.patch("program", "version", &json!("20261231")), json!({"ok": true}));
+
+        let mut source = Map::new();
+        source.insert("output".to_string(), json!("D:/out"));
+        source.insert("updateManager".to_string(), json!({"source": "evil", "program": {"cliDir": "X"}}));
+        let merged = store.merge_root(&source);
+        assert_eq!(merged["ok"], json!(true));
+        let cfg = store.load();
+        assert_eq!(cfg["output"], json!("D:/out"));
+        assert_eq!(cfg["updateManager"]["source"], json!("modelscope"));
+        assert_eq!(cfg["updateManager"]["program"]["version"], json!("20261231"));
+        assert_eq!(cfg["updateManager"]["program"]["cliDir"], json!(""));
+
+        let disk: Value = serde_json::from_str(&fs::read_to_string(&path).expect("配置存在"))
+            .expect("配置为合法 JSON");
+        assert_eq!(disk["output"], json!("D:/out"));
+        assert_eq!(disk["updateManager"]["source"], json!("modelscope"));
+        assert_eq!(disk["updateManager"]["program"]["version"], json!("20261231"));
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -1801,8 +1801,15 @@
   }
 
 
+  function hasPendingQueueWork() {
+    if (!lastQueueList || !Array.isArray(lastQueueList.tasks)) return false;
+    return lastQueueList.tasks.some(function (task) {
+      var st = String((task && task.status) || "");
+      return st === "queued" || st === "paused" || st === "running";
+    });
+  }
   function runOrSubmit(engine) {
-    if (running) { submitToQueue(engine); return; }
+    if (running || (queueBackendDriven && hasPendingQueueWork())) { submitToQueue(engine); return; }
     doRun(false, engine);
   }
 
@@ -2276,7 +2283,8 @@
       syncEngineDots(list);
       renderWorksAndStage();
       var hasQueued = (list.tasks || []).some(function (task) {
-        return String(task.status || "") === "queued";
+        var st = String(task.status || "");
+        return st === "queued" || st === "paused";
       });
       if (!queueBackendDriven && hasQueued && !running) dispatchIfIdle(null);
     }).catch(function () {});
@@ -2318,35 +2326,61 @@
       rpShowStart(activeTaskEngine);
       uiLog("queue:dispatch id=" + task.id + " engine=" + activeTaskEngine);
       refreshQueue();
+      function failDispatch(failedId, failedEngine, message) {
+        activeTaskId = null; activeTaskEngine = "";
+        rpFinish({ code: -1 });
+        if (message) toast(message);
+        return a.queueFinish(failedId, -1, "dispatch_failed").then(function (res) {
+          if (!res || res.ok === false) {
+            // 任务已被外部改写或移除：不要误记失败，刷新队列后继续派发下一个。
+            running = false; syncButtons(); refreshQueue();
+            dispatchBusy = false;
+            return dispatchIfIdle(null);
+          }
+          recordEngineResult(failedEngine, { code: -1 }, "dispatch_failed");
+          dispatchBusy = false;
+          return dispatchIfIdle(null);
+        }).catch(function () {
+          running = false; syncButtons(); refreshQueue();
+          dispatchBusy = false;
+          return release(null);
+        });
+      }
       return a.runCommand(task.snapshot).then(function (r) {
         if (r && r.ok) return release(r);
         var failedId = task.id;
         var failedEngine = activeTaskEngine;
-        activeTaskId = null; activeTaskEngine = "";
-        rpFinish({ code: -1 });
-        toast("队列任务启动失败：" + ((r && r.errors) || ["派发失败"]).join("；"));
-        return a.queueFinish(failedId, -1, "dispatch_failed").then(function () {
-          recordEngineResult(failedEngine, { code: -1 }, "dispatch_failed");
-          dispatchBusy = false;
-          return dispatchIfIdle(null);
+        var message = "队列任务启动失败：" + ((r && r.errors) || ["派发失败"]).join("；");
+        // 心跳过期切换后端接管时，前端可能刚拿到 queueNext 返回；若后端已接管并成功启动同一任务，不要误标失败。
+        return a.queueList().then(function (list) {
+          if (list && list.ok && list.controller === "backend") {
+            var stillTask = null;
+            (list.tasks || []).forEach(function (t) {
+              if (t && t.id === failedId) stillTask = t;
+            });
+            var stillStatus = stillTask ? String(stillTask.status || "") : "";
+            if (stillTask && stillStatus !== "queued") {
+              queueBackendDriven = true;
+              if (typeof list.trayAvailable === "boolean") trayAvailable = list.trayAvailable;
+              lastQueueList = list;
+              renderQueue(list);
+              if (stillStatus === "running") {
+                running = true; activeTaskId = failedId; activeTaskEngine = failedEngine;
+              } else {
+                // 后端已经完成该任务（或已推进到下一个）：由后端队列状态接管前端显示。
+                running = false; activeTaskId = null; activeTaskEngine = "";
+                renderWorksAndStage();
+              }
+              syncButtons();
+              return release({ ok: true });
+            }
+          }
+          return failDispatch(failedId, failedEngine, message);
         }).catch(function () {
-          running = false; syncButtons(); refreshQueue();
-          return release(null);
+          return failDispatch(failedId, failedEngine, message);
         });
       }).catch(function (error) {
-        toast("队列派发异常：" + String(error));
-        var failedId = task.id;
-        var failedEngine = activeTaskEngine;
-        activeTaskId = null; activeTaskEngine = "";
-        rpFinish({ code: -1 });
-        return a.queueFinish(failedId, -1, "dispatch_failed").then(function () {
-          recordEngineResult(failedEngine, { code: -1 }, "dispatch_failed");
-          dispatchBusy = false;
-          return dispatchIfIdle(null);
-        }).catch(function () {
-          running = false; syncButtons(); refreshQueue();
-          return release(null);
-        });
+        return failDispatch(task.id, activeTaskEngine, "队列派发异常：" + String(error));
       });
     }).catch(function () {
       running = false; activeTaskId = null; activeTaskEngine = ""; syncButtons();
@@ -6390,6 +6424,9 @@
           if (r.queueOutcome) {
             var qo = r.queueOutcome;
             recordEngineResult(String(qo.engine || "video"), { code: Number(qo.code) }, String(qo.reason || ""));
+            if (String(qo.reason || "") === "dispatch_failed") {
+              toast("队列任务启动失败：" + String(qo.error || "派发失败"));
+            }
           }
           var lastResult = results.length ? results[results.length - 1] : null;
           var finishedEngine = activeTaskEngine || rpEngine;

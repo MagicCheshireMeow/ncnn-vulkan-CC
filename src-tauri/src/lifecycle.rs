@@ -156,6 +156,17 @@ pub fn emit_close_confirm(state: &AppState) {
     });
 }
 
+/// 统一退出前清理：终止 CLI 进程树并释放 PathProxy 临时文件，保存队列/下载快照，
+/// 同时避免队列驱动在退出过程中重新启动下一个任务。
+pub fn prepare_exit(state: &AppState) {
+    let killed = state.process.shutdown_for_exit();
+    state.close_guard.set_process_busy(false);
+    state.queue.persist_now();
+    state.downloader.persist_now();
+    crate::diagnostics::log(format!("exit:prepare killed_process={}", killed));
+}
+
+
 pub fn on_exit_requested(app: &AppHandle, api: &ExitRequestApi, state: &AppState) {
     let guard = &state.close_guard;
     guard.expire_stale();
@@ -239,6 +250,8 @@ pub fn confirm_force_close(
     state: State<'_, AppState>,
 ) -> serde_json::Value {
     if state.close_guard.confirm(&token) {
+        crate::diagnostics::log("lifecycle:force_close confirmed");
+        prepare_exit(state.inner());
         app.exit(0);
         json!({"ok": true})
     } else {

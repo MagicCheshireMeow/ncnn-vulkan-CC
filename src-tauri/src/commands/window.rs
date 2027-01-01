@@ -483,6 +483,7 @@ pub fn hide_to_tray(window: WebviewWindow, state: State<'_, AppState>) -> Value 
 pub fn force_close(app: AppHandle, state: State<'_, AppState>) -> Value {
     state.close_guard.allow_force_exit();
     crate::diagnostics::log("app:force_close".to_string());
+    crate::lifecycle::prepare_exit(state.inner());
     app.exit(0);
     json!({"ok": true})
 }

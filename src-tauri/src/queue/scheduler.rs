@@ -36,16 +36,18 @@ pub fn select_next(tasks: &[QueueTask]) -> Option<usize> {
 pub fn active_tail(tasks: &[QueueTask]) -> usize {
     tasks
         .iter()
-        .position(|task| !task.status.is_active())
-        .unwrap_or(tasks.len())
+        .rposition(|task| task.status.is_active())
+        .map(|index| index + 1)
+        .unwrap_or(0)
 }
 
 
 pub fn deferred_tail(tasks: &[QueueTask]) -> usize {
     tasks
         .iter()
-        .position(|task| task.status.is_terminal())
-        .unwrap_or(tasks.len())
+        .rposition(|task| !task.status.is_terminal())
+        .map(|index| index + 1)
+        .unwrap_or(0)
 }
 
 

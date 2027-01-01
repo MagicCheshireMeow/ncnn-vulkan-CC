@@ -433,6 +433,7 @@ impl DownloadManager {
         let mut parts_removed = 0usize;
         let mut bytes_freed = 0u64;
         let mut errors: Vec<String> = Vec::new();
+        let mut pending_cleanup: Vec<std::path::PathBuf> = Vec::new();
         for file in &task.files {
             let final_path = match self.final_path_for(&task, file, &um) {
                 Ok(path) => path,
@@ -450,7 +451,14 @@ impl DownloadManager {
                 Ok(None) => {
 
                 }
-                Err(err) => errors.push(format!("删除临时文件 {} 失败：{}", part.display(), err)),
+                Err(err) => {
+                    // 活动下载线程可能仍持有文件句柄：任务记录照常移除，临时文件交给后台重试清理。
+                    crate::diagnostics::log(format!(
+                        "download:delete_deferred task={} path={} error={}",
+                        id, part.display(), err
+                    ));
+                    pending_cleanup.push(part);
+                }
             }
         }
 
@@ -463,6 +471,35 @@ impl DownloadManager {
 
         self.sync_busy_state();
         self.persist_now();
+
+        if !pending_cleanup.is_empty() {
+            let mut paths = pending_cleanup;
+            tauri::async_runtime::spawn(async move {
+                for _ in 0..50 {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    paths.retain(|path| path.exists());
+                    if paths.is_empty() {
+                        return;
+                    }
+                    let mut still = Vec::new();
+                    for path in &paths {
+                        if let Err(err) = std::fs::remove_file(path) {
+                            if path.exists() {
+                                crate::diagnostics::log(format!(
+                                    "download:delete_retry_failed path={} error={}",
+                                    path.display(), err
+                                ));
+                                still.push(path.clone());
+                            }
+                        }
+                    }
+                    if still.is_empty() {
+                        return;
+                    }
+                    paths = still;
+                }
+            });
+        }
 
 
         crate::diagnostics::log(format!(
@@ -783,6 +820,9 @@ impl DownloadManager {
         }
 
 
+        if task.cancel.is_cancelled() {
+            return Err("已取消".to_string());
+        }
         match task.kind {
             TaskKind::Program => self.commit_program(task)?,
             TaskKind::Models => self.commit_models(task)?,

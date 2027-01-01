@@ -56,8 +56,10 @@ pub fn save_tasks(root: &Path, tasks: &[QueueTask]) -> Result<(), String> {
     temp.push(crate::constants::CONFIG_TMP_SUFFIX);
     let temp_path = PathBuf::from(temp);
     fs::write(&temp_path, text.as_bytes()).map_err(|e| format!("写队列临时文件失败: {}", e))?;
-    crate::config::store::atomic_replace(&temp_path, &path)
-        .map_err(|e| format!("原子替换队列文件失败: {}", e))?;
+    if let Err(err) = crate::config::store::atomic_replace(&temp_path, &path) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(format!("原子替换队列文件失败: {}", err));
+    }
     crate::diagnostics::log(format!(
         "queue:persist file={} tasks={}",
         path.display(),
@@ -83,6 +85,7 @@ pub fn load_tasks(root: &Path) -> Result<Vec<QueueTask>, String> {
     }
     let mut tasks = Vec::with_capacity(doc.tasks.len());
     let mut skipped = 0usize;
+    let mut seen_ids = std::collections::HashSet::new();
     for task in doc.tasks {
 
 
@@ -94,6 +97,11 @@ pub fn load_tasks(root: &Path) -> Result<Vec<QueueTask>, String> {
         if !task.snapshot.is_object() {
             skipped += 1;
             crate::diagnostics::log(format!("queue:restore skip bad snapshot id={}", task.id));
+            continue;
+        }
+        if !seen_ids.insert(task.id.clone()) {
+            skipped += 1;
+            crate::diagnostics::log(format!("queue:restore skip duplicate id={}", task.id));
             continue;
         }
         tasks.push(task);

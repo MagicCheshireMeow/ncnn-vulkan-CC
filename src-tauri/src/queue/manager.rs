@@ -53,11 +53,17 @@ impl QueueManager {
         F: FnOnce(&mut QueueState) -> Result<Value, String>,
     {
         let mut state = self.lock();
+        let backup = state.tasks.clone();
         let result = match change_fn(&mut *state) {
             Ok(value) => value,
-            Err(message) => return Self::error(message),
+            Err(message) => {
+                state.tasks = backup;
+                return Self::error(message);
+            }
         };
         if let Err(message) = self.persist_locked(&state) {
+            // 持久化失败时回滚内存状态，避免 UI 显示成功但磁盘未落盘、重启丢失。
+            state.tasks = backup;
             return Self::error(message);
         }
         result
@@ -74,6 +80,7 @@ impl QueueManager {
                 state.interrupted_restored = 0;
             }
             Ok(tasks) => {
+                let had_entries = !tasks.is_empty();
                 let mut restored = Vec::with_capacity(tasks.len());
                 let mut reset_count = 0usize;
                 for mut task in tasks {
@@ -87,6 +94,8 @@ impl QueueManager {
                     }
                     restored.push(task);
                 }
+                // 稳定整理为「活跃段 → 延后段」，兼容旧版可能出现的交错顺序。
+                restored.sort_by_key(|task| if task.status.is_active() { 0u8 } else { 1u8 });
                 state.tasks = restored;
                 state.interrupted_restored = reset_count;
                 crate::diagnostics::log(format!(
@@ -96,7 +105,7 @@ impl QueueManager {
                 ));
 
 
-                if !state.tasks.is_empty() {
+                if had_entries || !state.tasks.is_empty() {
                     if let Err(message) = self.persist_locked(&state) {
                         crate::diagnostics::log(format!("queue:restore persist_failed={}", message));
                     }
@@ -362,6 +371,11 @@ impl QueueManager {
             let from = state.tasks[index].status.as_str().to_string();
             scheduler::apply_finish(&mut state.tasks[index], code, &reason);
             let to = state.tasks[index].status.as_str().to_string();
+            // 终态只作历史展示：移到队列末尾，保证活跃段/延后段连续，
+            // 否则 active_tail 会插到旧终态前、后续新任务可能插队到既有排队任务前面。
+            let finished = state.tasks.remove(index);
+            state.tasks.push(finished);
+            prune_terminal_history(&mut state.tasks);
             crate::diagnostics::log(format!(
                 "queue:state id={} from={} to={}",
                 task_id, from, to
@@ -379,5 +393,31 @@ impl QueueManager {
             crate::diagnostics::log(format!("queue:clear_finished cleared={}", cleared));
             Ok(json!({"ok": true, "cleared": cleared}))
         })
+    }
+}
+
+/// 与持久化层保持一致：内存中同样最多保留 50 条终态历史（按创建时间淘汰最旧）。
+fn prune_terminal_history(tasks: &mut Vec<QueueTask>) {
+    let terminal_count = tasks.iter().filter(|task| task.status.is_terminal()).count();
+    if terminal_count <= persistence::MAX_TERMINAL_TASKS {
+        return;
+    }
+    let to_drop = terminal_count - persistence::MAX_TERMINAL_TASKS;
+    let mut terminal_indices: Vec<usize> = tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, task)| task.status.is_terminal())
+        .map(|(index, _)| index)
+        .collect();
+    terminal_indices.sort_by(|a, b| {
+        tasks[*a]
+            .created_at
+            .partial_cmp(&tasks[*b].created_at)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let mut drop_indices: Vec<usize> = terminal_indices.into_iter().take(to_drop).collect();
+    drop_indices.sort_unstable_by(|a, b| b.cmp(a));
+    for index in drop_indices {
+        tasks.remove(index);
     }
 }

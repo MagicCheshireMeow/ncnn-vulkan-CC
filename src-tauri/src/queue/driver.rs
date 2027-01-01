@@ -64,6 +64,9 @@ fn heartbeat_elapsed(state: &AppState) -> Duration {
 }
 
 pub fn drive_once(state: &AppState) {
+    if state.process.is_exiting() {
+        return;
+    }
     let running_process = state.process.is_running();
     let running_task = state.queue.running_info();
     let runnable = state.queue.has_runnable();
@@ -99,7 +102,7 @@ fn record_queue_outcome(state: &AppState, engine: &str, code: i32, reason: &str,
 
 fn drive_backend(state: &AppState) {
     loop {
-        if state.process.is_running() {
+        if state.process.has_active_session() {
             return;
         }
         let mut last_seq = state.queue_driver_seq.load(Ordering::SeqCst);
@@ -137,11 +140,15 @@ fn drive_backend(state: &AppState) {
                 continue;
             }
             let result = state.queue.finish(&task_id, -1, "dispatch_failed");
+            let finish_ok = result.get("ok").and_then(Value::as_bool) == Some(true);
             crate::diagnostics::log(format!(
                 "queue:driver orphan_running id={} finish_ok={}",
-                task_id,
-                result.get("ok").and_then(Value::as_bool) == Some(true)
+                task_id, finish_ok
             ));
+            if !finish_ok {
+                // 落盘失败等永久错误：结束本轮驱动，避免 250ms 内紧循环刷日志。
+                return;
+            }
             record_queue_outcome(state, &engine, -1, "dispatch_failed", "任务快照缺失");
             continue;
         }
@@ -185,14 +192,35 @@ fn start_task(state: &AppState, task_id: &str, engine: &str, snapshot: &Value) -
         .and_then(Value::as_str)
         .unwrap_or("启动失败")
         .to_string();
+    let transient = error.contains("正在收尾") || error.contains("任务正在启动");
+    if transient {
+        // 上一任务收尾/另一条派发路径正在启动：保留 Running 状态，下个轮询/通知再试。
+        crate::diagnostics::log(format!(
+            "queue:driver dispatch_wait id={} engine={} error={}",
+            task_id, engine, error
+        ));
+        return true;
+    }
+    if error.contains("已有任务正在运行")
+        && state.process.is_running()
+        && state.queue.running_info().map(|(id, _)| id == task_id).unwrap_or(false)
+    {
+        // 前端与后端同时接管时另一侧已成功启动同一任务，不能误标为失败。
+        crate::diagnostics::log(format!(
+            "queue:driver dispatch_shared id={} engine={}",
+            task_id, engine
+        ));
+        return true;
+    }
     let finish = state.queue.finish(task_id, -1, "dispatch_failed");
+    let finish_ok = finish.get("ok").and_then(Value::as_bool) == Some(true);
     crate::diagnostics::log(format!(
         "queue:driver dispatch_failed id={} engine={} error={} finish_ok={}",
-        task_id,
-        engine,
-        error,
-        finish.get("ok").and_then(Value::as_bool) == Some(true)
+        task_id, engine, error, finish_ok
     ));
+    if !finish_ok {
+        return true;
+    }
     record_queue_outcome(state, engine, -1, "dispatch_failed", &error);
     false
 }

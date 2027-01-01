@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
 use crate::constants;
+use tauri::Manager;
 
 pub const APP_REPO: &str = "MagicCheshireMeow/ncnn-vulkan-CC";
 pub const APP_GITHUB_URL: &str = "https://github.com/MagicCheshireMeow/ncnn-vulkan-CC";
@@ -1086,6 +1087,27 @@ Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue
 
 
 pub fn apply_update(app: &tauri::AppHandle, state: &GuiUpdateState) -> Result<String, String> {
+    // 用 busy 原子占位防止双击/并发调用启动两个替换脚本；成功进入 applying 后保持占位直到进程退出。
+    let pre = state.snapshot();
+    if pre.phase == "applying" {
+        return Ok(pre.latest_version);
+    }
+    if state
+        .busy
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("已有更新任务正在检查、下载或应用，请稍候".to_string());
+    }
+    let result = apply_update_inner(app, state);
+    if result.is_err() {
+        state.busy.store(false, Ordering::SeqCst);
+    }
+    result
+}
+
+
+fn apply_update_inner(app: &tauri::AppHandle, state: &GuiUpdateState) -> Result<String, String> {
     let snapshot = state.snapshot();
     let (staged_path, expected_sha, latest_version) = {
         let guard = state
@@ -1183,6 +1205,9 @@ pub fn apply_update(app: &tauri::AppHandle, state: &GuiUpdateState) -> Result<St
     let app_handle = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(900)).await;
+        if let Some(state) = app_handle.try_state::<crate::AppState>() {
+            crate::lifecycle::prepare_exit(state.inner());
+        }
         app_handle.exit(0);
     });
     Ok(latest_version)

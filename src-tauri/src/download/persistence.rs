@@ -151,8 +151,10 @@ pub fn save_tasks(root: &Path, tasks: &[DownloadTask]) -> Result<(), String> {
     temp.push(".tmp");
     let temp_path = PathBuf::from(temp);
     fs::write(&temp_path, text.as_bytes()).map_err(|e| format!("写任务清单临时文件失败: {}", e))?;
-    crate::config::store::atomic_replace(&temp_path, &path)
-        .map_err(|e| format!("原子替换任务清单失败: {}", e))?;
+    if let Err(err) = crate::config::store::atomic_replace(&temp_path, &path) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(format!("原子替换任务清单失败: {}", err));
+    }
     crate::diagnostics::log(format!(
         "download:persist file={} tasks={}",
         path.display(),

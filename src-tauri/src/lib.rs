@@ -326,6 +326,8 @@ pub fn run() {
             RunEvent::Exit => {
 
                 let state = app_handle.state::<AppState>();
+                // 退出兜底：任何退出路径都终止 CLI 子进程并清理 PathProxy 临时文件。
+                state.process.shutdown_for_exit();
                 state.downloader.persist_now();
 
                 state.queue.persist_now();
